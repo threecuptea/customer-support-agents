@@ -161,7 +161,7 @@ class CustomerSupportState(MessagesState):
     summary: str = "" # conversation of this visit stored or will be stored in memory
     human_reviews: str = ""
     customer_context: CustomerContext
-    support_category: Literal["order_inquery", "exchange_or_return", "return_refund", "general_others"] = 'general_others'
+    support_category: Literal["order_inquiry", "exchange_or_return", "return_refund", "general_others"] = 'general_others'
     general_inquiry: str
     escalation_reason: str = None # This is for the future use: escalating and summarizing the reason to slack's CSR channel
     general_issue_resolved: bool = False
