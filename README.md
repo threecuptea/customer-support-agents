@@ -244,4 +244,4 @@ I decide to build `customer-support-agents` in DEMO_MODE because return refund i
 
 ## LICENSE
 
-**customer-support-agent** has PolyForm Noncommercial License 1.0.0
+**customer-support-agents** has PolyForm Noncommercial License 1.0.0
