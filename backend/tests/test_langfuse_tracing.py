@@ -65,15 +65,15 @@ def test_ainvoke_graph_with_langfuse_adds_callback_and_attributes(monkeypatch):
     request, graph = _request(langfuse)
     config = {"configurable": {"thread_id": "t1"}}
 
-    asyncio.run(svc._ainvoke_graph(request, {"x": 1}, config, run_name="order_inquery",
-                                   tags=["order_inquery", "chat"], invoke_from="order_continue"))
+    asyncio.run(svc._ainvoke_graph(request, {"x": 1}, config, run_name="order_inquiry",
+                                   tags=["order_inquiry", "chat"], invoke_from="order_continue"))
 
     _, used_config = graph.calls[0]
-    assert used_config["run_name"] == "order_inquery"
+    assert used_config["run_name"] == "order_inquiry"
     assert len(used_config["callbacks"]) == 1 and isinstance(used_config["callbacks"][0], CallbackHandler)
     assert seen == {
         "trace_name": svc.LANGFUSE_CSA_TRACE_NAME, "user_id": "a@b.com", "session_id": "t1",
-        "tags": ["order_inquery", "chat"],
+        "tags": ["order_inquiry", "chat"],
         "metadata": {"graph": "customer_support", "invoke_from": "order_continue"},
     }
     # The caller's config is untouched, and nothing blocks the request on a flush.

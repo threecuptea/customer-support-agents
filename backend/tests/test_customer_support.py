@@ -1,5 +1,4 @@
 import asyncio
-from fastapi.testclient import TestClient
 from tests.background import SummaryDrainingTestClient
 from models.demo_data import get_demo_customer
     
@@ -317,7 +316,7 @@ def test_routes_up_to_order(test_customer_context):
     }
     assert agent.route_branch(state) == "summarize_node"
     state = {
-        "support_category": "order_inquery",
+        "support_category": "order_inquiry",
         "order_number_provided": 123464,
         "target_order": None,
     }
@@ -325,7 +324,7 @@ def test_routes_up_to_order(test_customer_context):
     assert route == "order_init"
 
     state = {
-        "support_category": "order_inquery",
+        "support_category": "order_inquiry",
         "order_number_provided": 123464,
         "target_order": test_customer_context.latest_orders[0],
         }

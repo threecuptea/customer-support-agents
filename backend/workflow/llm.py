@@ -1,3 +1,7 @@
+# Portions of this file are adapted from [langgraph-interrupt-workflow-template](https://github.com/KirtiJha/langgraph-interrupt-workflow-template)
+# Copyright (c) 2025 Kirti Jha
+# Licensed under the MIT License (see THIRD_PARTY_LICENSES for full text)
+
 """Provider-agnostic LLM factory.
 
 This template is intentionally LLM-agnostic. Pick any provider supported by

@@ -204,7 +204,7 @@ Claude also get LLM_MODEL and LLM_TEMPERATURE commmand line override working.
 ### LangFuse for Workflow Tracing and LLM-specific Tracing and Observability
 LangFuse helps us keep track of LLM token usages & breakdowns, cost and latency. Help us answer the question if we make use of prompt caching on LLM callings. Since using LangFuse
 - we implemented prompt-caching for both `general_faq_llm_match_node` and `return_refund_chat_node` so that we can cut down LLM token costs.
-- we implemented `determine_order_situation` and `determine_return_refund_situation` spans, each a Langfuse span (input + output), so a bad reply can be traced to either a wrong situation or a wrong LLM answer.
+- we implemented `determine_order_situation` and `determine_return_refund_situation` spans, each a OpenTelemetry (OTEL) span (input + output), so a bad reply can be traced to either a wrong situation or a wrong LLM answer.
 
 ### Summarize Conversations into long-term memory in the background
 - Cuts down the response time of major support functions to 0.03 - 0.06 s
@@ -220,7 +220,7 @@ LangFuse helps us keep track of LLM token usages & breakdowns, cost and latency.
 ### Cover multi-step and multi-run workflow
 **customer-support-agents** is complicated as shown in the worflow diagram.  Order inquiry topics can range from a 'pending' order, tracking an order in 'transit', find the whereabouts of a lost shipment to listen to the customer's complaint about items received and more. Each topic might involve multiple-run chats with LLM.  Returns for refunds require multiple steps: validate the state of a return order, fill out the refund request and return order and items, calcualate amount to be refund and convey the initial decision and ask if the customer proceed to process and chat along the way. `customer-support-agents` is a multi-step, multi-run (invocation) AI system overall. I elaborate how I build such an application in [AI System Design & Philosophy](#ai-system-design--philosophy) section.
 
-### A Multi-Tenant application by role (RBAC)
+### A multi-Tenant application by role (RBAC)
 Users will be assigned to `csr` role if users match predefined CSR_WHITELIST or CSR_DOMAINS. Users will be assigned to `customer` role if we identify the customer as a valid customer in our system. `routes/auth.py` and `services/auth_service` are reponsible to authenticate and authorize a role when an user login and set it in the `request.session.role` variable and clear the session variable when the user fails to authenticate so there won't a security leak. 
 
 UI has guarded **customer-support-agent** by role. It's important for Fast API Route as the gateway to backend components enforces RBAC too so that hacker cannnot bypass UI and hack via OpenAPI or Swagger. All API endpoints in `routes/customer_support.py` are guarded by FastAPI `Depends`: restrict_to_customer RoleCheck and All API endpoints in `routes/approval.py` are guarded by FastAPI `Depends`: restrict_to_csr one. RoleCheck checks against `request.session.role` and return 401 Unauthorized if `request.session.role` does not exist or return 403 Forbidden when the assigned role is not authorized for the service.
@@ -238,10 +238,10 @@ I built **customer-support-agent** based upon the principle: use **deterministic
 
 ## Set Up, Build and Run
 
-I decide to build `customer-support-agents` in DEMO_MODE because return refund involves the product return window. The data in database will be stale and not testable.  I dynamically adjust data in memory in DEMO mode so that they always be testable.
+I decide to build `customer-support-agents` in DEMO_MODE because return refund involves the product return window. The data in database will be stale and not testable.  I dynamically adjust data in memory in DEMO mode so that they are always testable. Also this intends to plug into clients' existing persitent order/ inventory and adjust accordingly rather than re-invent the whole order/ inventory system.
 
 **customer-support-agents** is a substantial project even though it runs in DEMO_MODE.  See [Commands in CLAUDE.md](./CLAUDE.md#commands) and [Technical design in CLAUDE.md](./CLAUDE.md#technical-design) for the details.
 
 ## LICENSE
 
-**customer-support-agent** has PolyForm Noncommercial License 1.0.0
+**customer-support-agents** has PolyForm Noncommercial License 1.0.0

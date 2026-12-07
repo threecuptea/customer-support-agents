@@ -19,7 +19,7 @@ from models.customer_support_model import OrderRefundStatus
 from tests.llm_harness.usage import UsageLog, UsageRecorder
 
 TRIALS = int(os.getenv("LLM_TRIALS", "5"))
-
+# pytestmark is a special global variable in pytest used to apply one or more markers to every test function and class within a Python module (file). I
 pytestmark = pytest.mark.llm
 
 

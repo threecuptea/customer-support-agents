@@ -131,7 +131,7 @@ async def invoke_order_init_workflow(support: OrderInitRequest, request: Request
     initial_state = {
             "messages": [HumanMessage(content= f"Order inquiry: {support.order_number_provided}")],
             "customer_context": support.customer_context,
-            "support_category": "order_inquery",
+            "support_category": "order_inquiry",
             "order_number_provided": support.order_number_provided,
             "target_order": None,
             "order_is_revisit": False,
@@ -146,15 +146,15 @@ async def invoke_order_init_workflow(support: OrderInitRequest, request: Request
     if memory_dict:
         initial_state.update(memory_dict)
     try:
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="order_inquery",
-            tags=["order_inquery", "init"], invoke_from="order_init")
+        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="order_inquiry",
+            tags=["order_inquiry", "init"], invoke_from="order_init")
         return OrderInitResponse(
             thread_id=thread_id,
             target_order= customer_support_state["target_order"],
             response=customer_support_state["response"],
         )
     except Exception as exc:
-        error_msg = "Error initializing customer-support order_inquery"
+        error_msg = "Error initializing customer-support order_inquiry"
         logger.exception(error_msg)
         raise HTTPException(status_code=500, detail=f"{error_msg}: {exc}")
     
@@ -177,7 +177,7 @@ async def invoke_order_continue_workflow(support: GenericChatInput, request: Req
         "messages": [HumanMessage(content= support.user_conversation)],
         # Every endpoint sets its own category (route_branch dispatches on it). Without this, a thread that last
         # visited the exchange/return or return/refund screens would route an order chat message to that flow.
-        "support_category": "order_inquery",
+        "support_category": "order_inquiry",
     }
 
     # history is pretty steady and has been captured in initial states. We like to capture only the latest external human_reviews and human_escalates.
@@ -185,8 +185,8 @@ async def invoke_order_continue_workflow(support: GenericChatInput, request: Req
     if memory_dict:
         initial_state.update(memory_dict)
     try:
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="order_inquery",
-            tags=["order_inquery", "chat"], invoke_from="order_continue")
+        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="order_inquiry",
+            tags=["order_inquiry", "chat"], invoke_from="order_continue")
         return GenericResponse(
             thread_id=thread_id,
             response=customer_support_state["response"],

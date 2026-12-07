@@ -1,3 +1,7 @@
+# Portions of this file are adapted from [langgraph-interrupt-workflow-template](https://github.com/KirtiJha/langgraph-interrupt-workflow-template)
+# Copyright (c) 2025 Kirti Jha
+# Licensed under the MIT License (see THIRD_PARTY_LICENSES for full text)
+
 from __future__ import annotations
 
 from models.approval_model import ApprovalStart, ApprovalDecision
