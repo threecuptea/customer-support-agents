@@ -15,9 +15,9 @@ import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 from models.customer_support_model import OrderRefundStatus, OrderStructuredOutput, ReturnRefundStructuredOutput
 from tests.llm_harness.cases import FakeRedisAdapter, FakeStructuredLLM, build_order_continue_state, build_return_refund_state
-from workflow.customer_support import CustomerSupportAgent
-from workflow.order_situation import ORDER_STATIC_PROMPT, PRIOR_LOST_SHIPMENT
-from workflow.return_refund_situation import RETURN_REFUND_STATIC_PROMPT
+from workflows.customer_support import CustomerSupportAgent
+from workflows.order_situation import ORDER_STATIC_PROMPT, PRIOR_LOST_SHIPMENT
+from workflows.return_refund_situation import RETURN_REFUND_STATIC_PROMPT
 
 OPENAI_CACHE_MIN_TOKENS = 1024
 

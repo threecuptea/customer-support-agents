@@ -17,7 +17,7 @@ from main import app
 from models.customer_support_model import CustomerContext
 from services.background_summaries import BackgroundSummaries
 from tests.background import drain_summaries
-from workflow.customer_support import CustomerSupportAgent
+from workflows.customer_support import CustomerSupportAgent
 
 RESOLVED_BY_FUZZY_MATCH = "What is your return policy?"  # general_issue_resolved -> mark_summarize_due_node
 SUMMARY_TEXT = "The customer asked about the return policy."

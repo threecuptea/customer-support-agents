@@ -21,8 +21,8 @@ from collections.abc import AsyncGenerator
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from workflow.approval import build_approval_graph
-from workflow.customer_support import CustomerSupportAgent
+from workflows.approval import build_approval_graph
+from workflows.customer_support import CustomerSupportAgent
 from routes.approval import router as approval_router  # noqa: E402
 from routes.customer_support import router as chat_router # noqa: E402
 from routes.auth import router as auth_router # noqa: E402
@@ -36,7 +36,7 @@ load_dotenv(override=True)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger(__name__)
 
-from paths import BACKEND_DIR, DATA_DIR, resolve_db_path as _resolve_db_path  # shared with slack_webhook.py
+from shared.paths import BACKEND_DIR, DATA_DIR, resolve_db_path as _resolve_db_path  # shared with slack_webhook.py
 
 
 @asynccontextmanager

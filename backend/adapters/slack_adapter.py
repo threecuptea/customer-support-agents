@@ -8,7 +8,7 @@ from models.slack_model import ReviewResponse
 from models.customer_support_model import RefundRequest, MAX_REASON_CHARS
 import httpx
 from dotenv import load_dotenv
-from text_safety import slack_escape
+from shared.text_safety import slack_escape
 
 SLACK_RESPONSE_URL_PREFIX = "https://hooks.slack.com/"
 

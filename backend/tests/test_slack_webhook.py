@@ -9,11 +9,11 @@ from fastapi.testclient import TestClient
 from dotenv import load_dotenv
 import pytest
 import slack_webhook
-from memory import hitl_memory_key
+from shared.memory import hitl_memory_key
 from slack_webhook import app, parse_review_response, get_updated_refund_request, get_updated_summary, InvalidReviewPayload, signature_verifier
 from adapters import slack_adapter
 from models.customer_support_model import CustomerContext, Customer, ItemToReturn, OrderToReturn, RefundRequest, MAX_REASON_CHARS
-from workflow.customer_support_utils import get_initial_return_refund_decision
+from workflows.customer_support_utils import get_initial_return_refund_decision
 from models.demo_data import get_demo_customer
 import uuid
 from datetime import datetime

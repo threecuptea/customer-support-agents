@@ -21,7 +21,7 @@ from enum import StrEnum
 from langfuse import observe
 
 from models.customer_support_model import OrderRefundStatus
-from workflow.customer_support_utils import RETURN_POLICY
+from workflows.customer_support_utils import RETURN_POLICY
 
 
 class ReturnRefundSituation(StrEnum):

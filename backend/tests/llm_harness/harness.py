@@ -157,7 +157,7 @@ async def run_case(node: Node, case: Case, trials: int = 5, concurrency: int | N
 RESULTS: list[CaseResult] = []
 
 # What the user asked for on the command line (captured by conftest *before* anything imports
-# workflow.customer_support, whose `load_dotenv(override=True)` resets LLM_MODEL / LLM_TEMPERATURE
+# workflows.customer_support, whose `load_dotenv(override=True)` resets LLM_MODEL / LLM_TEMPERATURE
 # from .env at import time). None = not given.
 REQUESTED_MODEL: str | None = None
 REQUESTED_TEMPERATURE: str | None = None
@@ -178,7 +178,7 @@ def effective_llm_settings(llm: Any) -> dict[str, Any]:
 def build_agent(model: str | None = None, temperature: str | None = None, redis_adapter: Any = None):
     """Build a CustomerSupportAgent whose LLM really uses the requested model and temperature.
 
-    Importing workflow.customer_support runs load_dotenv(override=True), which clobbers
+    Importing workflows.customer_support runs load_dotenv(override=True), which clobbers
     LLM_MODEL/LLM_TEMPERATURE from .env, so the environment must be set AFTER that import and
     BEFORE the agent is constructed (get_llm reads the environment at construction). The
     effective values are read back from the model object and checked, so a silently ignored
@@ -186,7 +186,7 @@ def build_agent(model: str | None = None, temperature: str | None = None, redis_
     """
     import os
 
-    from workflow.customer_support import CustomerSupportAgent  # triggers load_dotenv(override=True)
+    from workflows.customer_support import CustomerSupportAgent  # triggers load_dotenv(override=True)
 
     if model:
         # The two chat nodes use CHAT_NODE_MODEL (default gpt-4.1), not LLM_MODEL; the harness exists to

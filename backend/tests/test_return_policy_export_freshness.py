@@ -1,5 +1,5 @@
 from scripts.export_return_policy import OUTPUT_PATH, render
-from workflow.customer_support_utils import RETURN_POLICY
+from workflows.customer_support_utils import RETURN_POLICY
 
 
 def test_return_policy_export_is_up_to_date():

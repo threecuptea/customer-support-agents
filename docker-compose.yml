@@ -3,7 +3,7 @@ services:
     container_name: customer-support
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.main
     ports:
       - "8000:8000"
     env_file:
@@ -15,7 +15,26 @@ services:
     volumes:
       # CHECKPOINT_DB/STORE_DB from .env resolve (via main.py's DATA_DIR) to
       # /app/data/<filename> — mounting it here is what makes that durable.
-      - ./data:/app/data
+      - memory_data:/app/data
+    restart: unless-stopped
+
+  slack-webhook:
+    container_name: slack-webhook
+    build:
+      context: .
+      dockerfile: Dockerfile.slack_webhook
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      # This will override the REDIS_URL in .env, which is necessary because the redis container is not on localhost but on the docker network.
+      # However, conftest and start dev server is at the localhost network and need REDIS_URL pointing to localohost in the .env file to work. 
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+    volumes:
+      # CHECKPOINT_DB/STORE_DB from .env resolve (via main.py's DATA_DIR) to
+      # /app/data/<filename> — mounting it here is what makes that durable.
+      - memory_data:/app/data
     restart: unless-stopped
 
   redis:
@@ -34,3 +53,4 @@ services:
 
 volumes:
   redis_data:
+  memory_data:

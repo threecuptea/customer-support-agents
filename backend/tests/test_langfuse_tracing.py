@@ -10,7 +10,7 @@ import services.customer_support_service as svc
 from services.background_summaries import BackgroundSummaries
 from models.customer_support_model import OrderStructuredOutput
 from tests.llm_harness.cases import build_order_continue_state
-from workflow.customer_support import CustomerSupportAgent
+from workflows.customer_support import CustomerSupportAgent
 
 
 class _FakeGraph:

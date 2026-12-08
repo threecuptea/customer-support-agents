@@ -10,7 +10,7 @@ from models.customer_support_model import ExchangeOrReturnOutput, GeneralSupport
 from services.ownership import check_context_owner, check_thread_owner, owns_refund_request, session_email
 import uuid
 import logging
-from workflow.customer_support_utils import check_if_order_to_return_in_valid_state, group_memory
+from workflows.customer_support_utils import check_if_order_to_return_in_valid_state, group_memory
 from langfuse.langchain import CallbackHandler
 
 

@@ -9,16 +9,16 @@ from typing import Any
 from dotenv import load_dotenv
 import logging
 import os
-from workflow.llm import get_llm
+from workflows.llm import get_llm
 from langchain_core.runnables import RunnableConfig
 from datetime import timedelta
-from workflow.order_situation import determine_order_situation, render_situation_text, escalation_allowed, \
+from workflows.order_situation import determine_order_situation, render_situation_text, escalation_allowed, \
     render_refund_request_facts, with_escalation_reason_values, ORDER_STATIC_PROMPT
-from workflow.return_refund_situation import determine_return_refund_situation, review_request_allowed, \
+from workflows.return_refund_situation import determine_return_refund_situation, review_request_allowed, \
     RETURN_REFUND_STATIC_PROMPT, render_return_refund_situation_text
-from memory import save_user_memory
-from text_safety import human_reviews_prompt_block
-from workflow.customer_support_utils import find_closest_faq, retrieve_target_order, faq_dict, RETURN_POLICY, \
+from shared.memory import save_user_memory
+from shared.text_safety import human_reviews_prompt_block
+from workflows.customer_support_utils import find_closest_faq, retrieve_target_order, faq_dict, RETURN_POLICY, \
     get_initial_return_refund_decision, threshold_amount_auto_approve, threshold_days_auto_approve, _get_initial_return_refund_decision 
 
 

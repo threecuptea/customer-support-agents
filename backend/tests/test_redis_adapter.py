@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from main import app
 from models.customer_support_model import Customer, CustomerContext, Order, RefundRequest, ItemToReturn, OrderToReturn
-from workflow.customer_support_utils import get_initial_return_refund_decision
+from workflows.customer_support_utils import get_initial_return_refund_decision
 import uuid
 from models.demo_data import get_demo_customer
 shared_thread_id = str(uuid.uuid4())

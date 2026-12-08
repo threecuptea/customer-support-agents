@@ -8,7 +8,7 @@ from dotenv import dotenv_values, find_dotenv
 from tests.llm_harness import harness
 from tests.llm_harness.harness import RESULTS, format_report
 
-# Capture what was passed on the command line BEFORE any test module imports workflow.customer_support,
+# Capture what was passed on the command line BEFORE any test module imports workflows.customer_support,
 # whose load_dotenv(override=True) resets LLM_MODEL / LLM_TEMPERATURE from .env.
 # e.g.  LLM_MODEL=gpt-4.1 RUN_LLM_TESTS=1 uv run pytest -m llm
 # Capture only ONCE: pytest imports this file under its own module name, and test modules that do
@@ -89,7 +89,7 @@ def _llm_tests_enabled() -> tuple[bool, str]:
     # The API key/model live in .env, which workflow modules load only on import.
     from dotenv import find_dotenv, load_dotenv
     load_dotenv(find_dotenv(usecwd=True))
-    from workflow.llm import using_mock_llm
+    from workflows.llm import using_mock_llm
     if using_mock_llm():
         return False, "RUN_LLM_TESTS=1 but no real LLM is configured (unset USE_MOCK_LLM, set LLM_MODEL/API key)"
     return True, ""

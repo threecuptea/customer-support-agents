@@ -18,10 +18,10 @@ import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
 from adapters.redis_adapter import RefundRequestRedisAdapter
-from paths import DATA_DIR, resolve_db_path as _resolve_db_path
+from shared.paths import DATA_DIR, resolve_db_path as _resolve_db_path
 from langgraph.store.memory import InMemoryStore
-from memory import save_user_memory, hitl_memory_key
-from text_safety import clean_free_text
+from shared.memory import save_user_memory, hitl_memory_key
+from shared.text_safety import clean_free_text
 
 load_dotenv(override=True)
 
