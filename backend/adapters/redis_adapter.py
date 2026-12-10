@@ -38,18 +38,26 @@ class RefundRequestRedisAdapter:
         await self.redis_client.rpush(f"rr:by_order:{value.returned_order.origin_order_id}", f"rr:{new_value}")
         return new_value  # Return the new key for the retrieval of the refund request later.
 
-    async def retrieve_refund_request(self, refund_request_id: int, csa_only: bool = True) -> RefundRequest | None:    
+    @staticmethod
+    def _visible(refund_request: RefundRequest, csa_only: bool, exclude_canceled: bool) -> bool:
+        """Read filter shared by both retrieves. CSA-33: a `canceled` request stays in Redis (audit trail) but is
+        hidden from every API/ graph read by default; pass exclude_canceled=False only to inspect it (tests)."""
+        if csa_only and refund_request.created_by != "csa":
+            return False
+        return not (exclude_canceled and refund_request.status == "canceled")
+
+    async def retrieve_refund_request(self, refund_request_id: int, csa_only: bool = True,
+                                      exclude_canceled: bool = True) -> RefundRequest | None:
         if not self.redis_client:
             raise RuntimeError("Redis client is not connected.")
         refund_request_json = await self.redis_client.get(f"rr:{refund_request_id}")
         if not refund_request_json:
             return None
         refund_request = RefundRequest.model_validate_json(refund_request_json)
-        if csa_only and refund_request.created_by != "csa":
-            return None
-        return refund_request
+        return refund_request if self._visible(refund_request, csa_only, exclude_canceled) else None
 
-    async def retrieve_refund_requests_by_order(self, origin_order_id: int, csa_only: bool = True)-> list[RefundRequest]:
+    async def retrieve_refund_requests_by_order(self, origin_order_id: int, csa_only: bool = True,
+                                                exclude_canceled: bool = True) -> list[RefundRequest]:
         if not self.redis_client:
             raise RuntimeError("Redis client is not connected.")
         refund_request_keys = await self.redis_client.lrange(f"rr:by_order:{origin_order_id}", 0, -1)
@@ -58,9 +66,8 @@ class RefundRequestRedisAdapter:
             refund_request_json = await self.redis_client.get(refund_request_key)
             if refund_request_json:
                 refund_request = RefundRequest.model_validate_json(refund_request_json)
-                if csa_only and refund_request.created_by != "csa":
-                    continue
-                refund_requests.append(refund_request)
+                if self._visible(refund_request, csa_only, exclude_canceled):
+                    refund_requests.append(refund_request)
         return refund_requests
 
     async def update_refund_request(self, refund_request_id: int, value: RefundRequest) -> None:

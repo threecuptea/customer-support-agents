@@ -13,10 +13,11 @@ import {
   User,
   Bot,
 } from "lucide-react";
-import { useAuth, useRequireRole, Order } from "../../../lib/auth-context";
+import { useRequireRole, Order } from "../../../lib/auth-context";
 import { useOrderInquiry } from "../../../lib/order-inquiry-context";
 import { RefundRequest, fetchRefundRequestForOrder, isProcessed, statusLabel } from "../../../lib/refund-request";
 import { useRefundRequestSync } from "../../../lib/use-refund-request-sync";
+import { useExitFlow } from "../../../lib/use-exit-flow";
 
 // Backend API base URL — defaults to same-origin (single-container deploy).
 // Override with NEXT_PUBLIC_API_URL at build time for other setups.
@@ -112,8 +113,8 @@ function RefundRequestCard({ rr, onResume, disabled }: { rr: RefundRequest; onRe
       {!isProcessed(rr) && (
         <div className="mt-3">
           <p className="text-sm font-semibold text-red-700 bg-red-50 border border-red-300 rounded-lg px-3 py-2 mb-3" role="alert">
-            This request has not been processed yet. Please resume it to press &quot;Process the request&quot; or
-            &quot;I like to chat&quot; (to ask for a human review) before anything else.
+            This request has not been processed yet. Please resume it to press &quot;Process the request&quot;,
+            &quot;I like to chat&quot; (to ask for a human review) or &quot;Cancel&quot; before anything else.
           </p>
           <button
             onClick={onResume}
@@ -135,7 +136,6 @@ function RefundRequestCard({ rr, onResume, disabled }: { rr: RefundRequest; onRe
 
 export default function OrderInquiryPage() {
   const { session, isLoading } = useRequireRole("customer");
-  const { logout } = useAuth();
   const router = useRouter();
   const {
     threadId,
@@ -157,6 +157,9 @@ export default function OrderInquiryPage() {
   const [conversation, setConversation] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // CSA-33: Exit asks to cancel a pending refund request first.
+  const { exit, exitDialog } = useExitFlow();
 
   // The opening reply is a static script seeded when the order was selected. If a refund request was created
   // afterwards (on the return screen), coming back would still show "Is everything O.K.?". Re-ask /order/init on the
@@ -205,12 +208,6 @@ export default function OrderInquiryPage() {
   const orders = sortOrdersDescending(customer.latest_orders);
   const canChangeOrder = orders.length > 1;
   const greetingName = `${customer.title} ${customer.last_name}`;
-
-  const exit = async () => {
-    await leaveOrderThread();
-    logout();
-    router.push("/");
-  };
 
   const goToGeneralInquiry = async () => {
     await leaveOrderThread();
@@ -601,6 +598,7 @@ export default function OrderInquiryPage() {
           </>
         )}
       </div>
+      {exitDialog}
     </main>
   );
 }

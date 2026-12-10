@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useState } from "react";
 import { Order } from "./auth-context";
-import { RefundRequest } from "./refund-request";
+import { CancelResult, RefundRequest, cancelRefundRequest, fetchRefundRequest } from "./refund-request";
 
 // Backend API base URL — defaults to same-origin (single-container deploy).
 // Override with NEXT_PUBLIC_API_URL at build time for other setups.
@@ -85,6 +85,11 @@ interface OrderInquiryContextValue {
   // abandoned (Exit, or navigating to a different support flow entirely).
   // Never blocks the caller on failure.
   leaveOrderThread: () => Promise<void>;
+
+  // CSA-33: cancels the order's `pending` refund request (the return screen's Cancel and the Exit dialog). On success
+  // the request is cleared here (the backend hides canceled ones); on failure it is re-read, since it may have left
+  // `pending` in the meantime (a Slack decision, another tab).
+  cancelPendingReturn: () => Promise<CancelResult>;
 }
 
 const OrderInquiryContext = createContext<OrderInquiryContextValue | null>(null);
@@ -144,6 +149,19 @@ export function OrderInquiryProvider({
     }
   }, [threadId]);
 
+  const cancelPendingReturn = useCallback(async (): Promise<CancelResult> => {
+    if (!threadId) return { response: null, error: "Your session has expired. Please Exit and sign in again." };
+    const result = await cancelRefundRequest(threadId);
+    if (!result.error) {
+      setRefundRequest(null);
+      setGreetingKnowsRequest(false);
+    } else if (refundRequest) {
+      const fresh = await fetchRefundRequest(refundRequest.refund_request_id);
+      if (fresh !== undefined) setRefundRequest(fresh);
+    }
+    return result;
+  }, [threadId, refundRequest]);
+
   return (
     <OrderInquiryContext.Provider
       value={{
@@ -161,6 +179,7 @@ export function OrderInquiryProvider({
         markExchangeReturnSurveyDone,
         resetForNewOrder,
         leaveOrderThread,
+        cancelPendingReturn,
       }}
     >
       {children}

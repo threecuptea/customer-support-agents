@@ -14,12 +14,13 @@ import {
   User,
   Bot,
 } from "lucide-react";
-import { useAuth, useRequireRole, Order } from "../../../../lib/auth-context";
+import { useRequireRole, Order } from "../../../../lib/auth-context";
 import { useOrderInquiry } from "../../../../lib/order-inquiry-context";
 import { EXCHANGE_RETURN_REASONS } from "../../../../lib/exchange-return-reasons";
 import { RETURN_POLICY } from "../../../../lib/return-policy";
 import { RefundRequest, isProcessed } from "../../../../lib/refund-request";
 import { useRefundRequestSync } from "../../../../lib/use-refund-request-sync";
+import { useExitFlow } from "../../../../lib/use-exit-flow";
 
 // Backend API base URL — defaults to same-origin (single-container deploy).
 // Override with NEXT_PUBLIC_API_URL at build time for other setups.
@@ -104,16 +105,16 @@ function initialSelections(order: Order | null): Record<string, ItemSelection> {
 
 export default function ExchangeReturnPage() {
   const { session, isLoading } = useRequireRole("customer");
-  const { logout } = useAuth();
   const router = useRouter();
   const {
     threadId,
     targetOrder,
     exchangeReturnSurvey,
     markExchangeReturnSurveyDone,
-    leaveOrderThread,
     refundRequest,
     setRefundRequest,
+    setExchanges,
+    cancelPendingReturn,
   } = useOrderInquiry();
   const { refresh: refreshRefundRequest } = useRefundRequestSync();
 
@@ -154,6 +155,9 @@ export default function ExchangeReturnPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // CSA-33: Exit asks to cancel a pending refund request first.
+  const { exit, exitDialog } = useExitFlow();
 
   // The agent keeps ONE refund request per order. If this order already has a `pending` one (the customer left
   // before pressing "Process the request", or logged out and back in), resume it: /init adopts the pending
@@ -206,13 +210,22 @@ export default function ExchangeReturnPage() {
   // `rrBeingProcessed` comes from /process; after a refresh from Redis (or a resume) only the status is known.
   const processed = rrBeingProcessed || isProcessed(refundRequest);
 
-  const exit = async () => {
-    await leaveOrderThread();
-    logout();
-    router.push("/");
-  };
-
   const backToOrderChat = () => router.push("/customer/order-inquiry");
+
+  // CSA-33: 'Cancel' after the initial decision cancels the pending refund request; the confirmation lands in the
+  // order chat.
+  const cancelRequest = async () => {
+    setLoading(true);
+    setError(null);
+    const result = await cancelPendingReturn();
+    setLoading(false);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    setExchanges((prev) => [...prev, { question: null, answer: result.response }]);
+    router.push("/customer/order-inquiry");
+  };
 
   const submitSurvey = async () => {
     if (!threadId || !reasonKey) return;
@@ -773,8 +786,8 @@ export default function ExchangeReturnPage() {
                     Process the request
                   </button>
                   <button
-                    onClick={backToOrderChat}
-                    disabled={loading}
+                    onClick={cancelRequest}
+                    disabled={loading || !refundRequest}
                     className="inline-flex items-center gap-1.5 bg-white border border-gray-200 hover:bg-gray-50 disabled:opacity-50 text-gray-800 rounded-lg px-4 py-2 text-sm font-medium transition-colors"
                   >
                     <ArrowLeft className="w-4 h-4" /> Cancel
@@ -816,6 +829,7 @@ export default function ExchangeReturnPage() {
           </>
         )}
       </div>
+      {exitDialog}
     </main>
   );
 }

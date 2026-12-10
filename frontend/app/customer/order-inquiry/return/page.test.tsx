@@ -538,6 +538,69 @@ describe("ExchangeReturnPage", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    describe("canceling the pending request (CSA-33)", () => {
+      async function resumePending() {
+        const fetchMock = vi.fn().mockResolvedValueOnce(
+          jsonResponse({
+            thread_id: "t1",
+            response: "resumed",
+            initial_return_refund_decision: { order_refund_status: "The return/ refund request has been approved by an automatic agent." },
+            rr_in_process: pendingRequest(7),
+            rr_being_processed: false,
+          })
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        renderWithOrderInquiry(<ExchangeReturnPage />, {
+          seedSession: sessionWith(deliveredOrder),
+          seedOrderInquiry: { threadId: "t1", targetOrder: deliveredOrder, refundRequest: pendingRequest(7) as never },
+        });
+        await screen.findByText("resumed");
+        return fetchMock;
+      }
+
+      it("'Cancel' after the initial decision cancels the request, then goes back to the order chat", async () => {
+        const fetchMock = await resumePending();
+        fetchMock.mockResolvedValueOnce(jsonResponse({ thread_id: "t1", response: "Your return request has been canceled." }));
+        await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/customer/order-inquiry"));
+        const [url, init] = fetchMock.mock.calls[1];
+        expect(url).toContain("/support/return_refund/cancel");
+        expect(JSON.parse(init.body)).toEqual({ thread_id: "t1" });
+        // the request is gone from the shared context, so it is not resumed again
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      });
+
+      it("a failed cancel shows the error and stays on the screen", async () => {
+        const fetchMock = await resumePending();
+        fetchMock.mockResolvedValueOnce(jsonResponse({ detail: "Only a pending request can be canceled." }, false));
+        await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+
+        expect(await screen.findByText("Only a pending request can be canceled.")).toBeInTheDocument();
+        expect(push).not.toHaveBeenCalled();
+      });
+
+      it("'Cancel' before any request exists only navigates back", async () => {
+        const fetchMock = await goToItemizeStep();
+        fetchMock.mockClear();
+        await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+        expect(push).toHaveBeenCalledWith("/customer/order-inquiry");
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it("Exit asks first; 'Yes' cancels, then exits", async () => {
+        const fetchMock = await resumePending();
+        fetchMock.mockResolvedValueOnce(jsonResponse({ thread_id: "t1", response: "canceled" }));
+        fetchMock.mockResolvedValue(jsonResponse(null)); // /support/exit, /auth/logout
+        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
+        await userEvent.click(await screen.findByRole("button", { name: /yes, cancel it and exit/i }));
+
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
+        expect(String(fetchMock.mock.calls[1][0])).toContain("/support/return_refund/cancel");
+        expect(String(fetchMock.mock.calls[2][0])).toContain("/support/exit");
+      });
+    });
+
     it("does not show the itemized table while a pending request is being resumed", async () => {
       let release: (r: Response) => void = () => {};
       const fetchMock = vi.fn().mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));

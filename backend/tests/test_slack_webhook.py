@@ -245,7 +245,7 @@ def test_second_press_cannot_flip_a_decided_request(client, redis_client, acks):
     assert acks.replaces[1][1].decided_by == "threecuptea"
 
 
-@pytest.mark.parametrize("status", ["pending", "auto_approve", "auto_reject", "manual_reject", "manual_flag"])
+@pytest.mark.parametrize("status", ["pending", "auto_approve", "auto_reject", "manual_reject", "manual_flag", "canceled"])
 def test_only_wait_for_manual_review_can_be_decided(client, redis_client, acks, status):
     rr = seed_refund_request(redis_client, status=status)
     assert signed_post(client, make_payload(rr, "approve")).status_code == 200

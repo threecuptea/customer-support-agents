@@ -32,6 +32,7 @@ def test_pending_reminds_the_customer_to_close_the_request():
     text = render_refund_request_facts([_request("pending")])
     assert "Request #7" in text and "'pending'" in text
     assert "NOT processed" in text and "Process the request" in text and "I like to chat" in text
+    assert "press 'Cancel' to cancel the return request" in text  # CSA-33
     assert "do NOT tell the customer to press 'Like to Exchange or Return for Refund'" in text
 
 

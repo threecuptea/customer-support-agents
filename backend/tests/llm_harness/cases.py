@@ -303,6 +303,11 @@ ORDER_CONTINUE_CASES: list[Case] = [
         status="delivered", revisit=False, question=f"Order inquiry: {ORDER_ID}", rr_status="pending", turns=0,
         must_contain=[("process the request", "i like to chat", "human review")],
         must_not_contain=["is everything o.k", "contact a customer-support"], expect={"order_issue_escalated": False}),
+    # CSA-33: the pending fact offers 'Cancel' as the third way to close the request
+    _oc("OC-19", "delivered, the order's refund request is pending, the customer asks how to drop it: point to 'Cancel', do not escalate",
+        status="delivered", revisit=False, question="I changed my mind, I don't want to return it any more. What do I do?", rr_status="pending",
+        must_contain=["cancel"],
+        must_not_contain=["contact a customer-support", "cancel your order"], expect={"order_issue_escalated": False}),
 ]
 
 

@@ -43,8 +43,9 @@ def test_ainvoke_graph_without_langfuse_passes_config_through():
     config = {"configurable": {"thread_id": "t1"}}
     result = asyncio.run(svc._ainvoke_graph(request, {"x": 1}, config, run_name="r", tags=["t"], invoke_from="f"))
     assert result == {"response": "ok"}
-    # CSA-30: a request flow's input always resets both summary flags
-    assert graph.calls == [({"x": 1, "summarize_due": False, "summarize_on_exit": False}, {"configurable": {"thread_id": "t1"}})]
+    # CSA-30: a request flow's input always resets both summary flags; CSA-33: and the cancel flag
+    assert graph.calls == [({"x": 1, "summarize_due": False, "summarize_on_exit": False, "proceed_to_cancel_return_refund": False},
+                            {"configurable": {"thread_id": "t1"}})]
 
 
 def test_ainvoke_graph_with_langfuse_adds_callback_and_attributes(monkeypatch):

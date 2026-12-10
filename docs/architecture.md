@@ -49,6 +49,10 @@ The decision that I set up slack_webhook as a separate FastAPI app has an unexpe
 - I am using demo data to dynamically adjust orders to meet refund request criteria. I also need to periodically clean up refund requests as a temporary storage for demo purpose. It is pretty easy to use redis-cli to retrieve the data to verify or clean up data.
 - Redis is well adopted in industries.  I found that it is very easy to implement retrieve, insert, update, update with optimistic locking plus seconday index.
 
+## Refund request lifecycle and cancel
+
+A CSA refund request is created `pending` by `/return_refund/init` (one per order; a `pending` one is adopted instead of inserting another). From `pending` the customer either processes it (`auto_approve`, `auto_reject` or `wait_for_manual_review`, then a CSR's `manual_*` in Slack) or cancels it (`canceled`, by the Cancel button or the Exit dialog). Every status change out of `pending` or `wait_for_manual_review` is a compare-and-set on the expected status, so a double click, a concurrent /process or a late Slack click never overwrites a decision. A canceled request stays in Redis as an audit trail but every read hides it (`exclude_canceled=True`), so the order can be returned again. The cancel endpoint finds the request through the thread's `rr_id_in_process`, or after a re-login through Redis, the source of truth. Details: [CSA-33](impl/CSA-33-rr-cancel.md)
+
 ## Conversation summaries run in the background
 
 `summarize_node` compresses a thread's messages into `summary` and long-term memory. Request flows never wait for it: they end at `mark_summarize_due_node`, and the service runs the summary on the same thread in a background `asyncio` task after the response is returned. A per-thread `asyncio.Lock` makes the next request (or Exit) on that thread wait for an unfinished summary, so two runs never write one thread's checkpoint at the same time. Exit summarizes too, and skips the LLM when nothing is new. Details, rejected options and measurements: [CSA-30](impl/CSA-30-background-summary.md)

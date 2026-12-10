@@ -179,7 +179,7 @@ def escalation_allowed(reason: ESCALATE_REASON | None, situation: OrderSituation
 
 _REFUND_STATUS_FACTS = {
     "pending": ("The request has been created but NOT processed yet, so nothing has been decided. The customer must close it before anything else: "
-                "either press 'Process the request' or press 'I like to chat' to ask for a human review. Include this reminder in EVERY reply while the request is pending, also when the customer's message is only the opening 'Order inquiry: ...' line."),
+                "either press 'Process the request' to process the request, press 'I like to chat' to ask for a human review, or press 'Cancel' to cancel the return request. Name the three buttons exactly as quoted. Include this reminder in EVERY reply while the request is pending, also when the customer's message is only the opening 'Order inquiry: ...' line."),
     "wait_for_manual_review": ("The request is with a human reviewer (an on-duty representative was notified through Slack). The customer will receive an email "
                                "with the result, usually within 15 minutes and no more than 30 minutes."),
     "auto_approve": "The request was approved automatically by the agent; a confirmation email with the shipping instructions has been sent.",

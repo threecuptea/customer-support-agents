@@ -11,7 +11,7 @@ import logging
 import os
 from workflows.llm import get_llm
 from langchain_core.runnables import RunnableConfig
-from datetime import timedelta
+from datetime import datetime, timedelta
 from workflows.order_situation import determine_order_situation, render_situation_text, escalation_allowed, \
     render_refund_request_facts, with_escalation_reason_values, ORDER_STATIC_PROMPT
 from workflows.return_refund_situation import determine_return_refund_situation, review_request_allowed, \
@@ -19,7 +19,8 @@ from workflows.return_refund_situation import determine_return_refund_situation,
 from shared.memory import save_user_memory
 from shared.text_safety import human_reviews_prompt_block
 from workflows.customer_support_utils import find_closest_faq, retrieve_target_order, faq_dict, RETURN_POLICY, \
-    get_initial_return_refund_decision, threshold_amount_auto_approve, threshold_days_auto_approve, _get_initial_return_refund_decision 
+    get_initial_return_refund_decision, threshold_amount_auto_approve, threshold_days_auto_approve, _get_initial_return_refund_decision, \
+    blank_return_refund_state, find_pending_refund_request
 
 
 load_dotenv(override=True)
@@ -52,10 +53,12 @@ SOURCE_ORDER_INQUIRY = "order_inquiry"
 SOURCE_EXCHANGE_RETURN_REASON = "exchange_return_reason"
 SOURCE_RETURN_REFUND_PROCESS = "return_refund_process"
 SOURCE_RETURN_REFUND_CHAT = "return_refund_chat"
+SOURCE_RETURN_REFUND_CANCEL = "return_refund_cancel"
 ROLE_FUNCTION = "function"
 ROLE_AGENT = "assistant"
 
 DEFAULT_CHAT_NODE_MODEL = "gpt-4.1-mini"
+RETURN_REFUND_CANCELED_MESSAGE = "Your return request has been canceled. You can start a new return for this order at any time."
 
 
 def _flow(text: str) -> str:
@@ -532,9 +535,7 @@ class CustomerSupportAgent:
         # rejected the case where a processed request exists.
         existing_pending = None
         if refund_request:
-            for existing in await self.redis_adapter.retrieve_refund_requests_by_order(target_order.order_id):
-                if existing.status == "pending" and existing.customer.customer_id == customer.customer_id:
-                    existing_pending = existing
+            existing_pending = await find_pending_refund_request(self.redis_adapter, target_order.order_id, customer.customer_id)
             if existing_pending:
                 refund_request = existing_pending
                 # The stored decision is what the customer was told; old records without it are recomputed.
@@ -625,15 +626,7 @@ class CustomerSupportAgent:
                         "If approved, Your email will have the instructions on how and where to send your package.")
             return temp_request
 
-        # Compare-and-set on `pending`: /process is one-shot, so a concurrent or repeated call (or a Slack decision
-        # that somehow got there first) can never overwrite a request that has already left `pending`.
-        outcome, current = await self.redis_adapter.update_refund_request_if_status(
-            rr_id_in_process, "pending", apply_decision)
-        if outcome == "not_found":
-            # Redis is a cache; the service layer answers 400 first, this protects direct graph callers.
-            raise ValueError(f"Refund request {rr_id_in_process} not found in Redis")
-        if outcome == "status_mismatch":
-            raise ValueError(f"Refund request {rr_id_in_process} has already been processed (status: {current.status})")
+        await self._update_pending_refund_request(rr_id_in_process, apply_decision, refused="has already been processed")
         response = responses[-1]
         message = ChatMessage(content=response, role= ROLE_AGENT, additional_kwargs={"source": SOURCE_RETURN_REFUND_PROCESS})
 
@@ -641,6 +634,40 @@ class CustomerSupportAgent:
             "response": response,
             "messages": [message],
             "rr_being_processed": True,
+        }
+
+    async def _update_pending_refund_request(self, rr_id: int, updater, *, refused: str) -> RefundRequest:
+        """Compare-and-set on `pending`, shared by /process and /cancel: both are one-shot, so a concurrent or repeated
+        call (or a Slack decision that somehow got there first) can never overwrite a request that has left `pending`."""
+        outcome, current = await self.redis_adapter.update_refund_request_if_status(rr_id, "pending", updater)
+        if outcome == "not_found":
+            # Redis is a cache; the service layer answers 400 first, this protects direct graph callers.
+            raise ValueError(f"Refund request {rr_id} not found in Redis")
+        if outcome == "status_mismatch":
+            raise ValueError(f"Refund request {rr_id} {refused} (status: {current.status})")
+        return current
+
+    async def return_refund_cancel_node(self, state: CustomerSupportState) -> dict[str, Any]:
+        """CSA-33: the customer cancels a `pending` refund request. The record is kept with status `canceled` (an audit
+        trail; Redis reads hide it by default) and the thread's return/ refund session is reset, so the order can be
+        returned again from scratch."""
+        rr_id = state["rr_id_in_process"]
+
+        def apply_cancel(temp_request: RefundRequest) -> RefundRequest:
+            temp_request.status = "canceled"
+            temp_request.decided_by = "customer"
+            temp_request.decided_date = datetime.now(tz=temp_request.request_date.tzinfo)
+            return temp_request
+
+        await self._update_pending_refund_request(rr_id, apply_cancel, refused="can no longer be canceled")
+        message = ChatMessage(content=RETURN_REFUND_CANCELED_MESSAGE, role=ROLE_AGENT,
+                              additional_kwargs={"source": SOURCE_RETURN_REFUND_CANCEL, "refund_request_id": rr_id})
+        return {
+            **blank_return_refund_state(),
+            "response": RETURN_REFUND_CANCELED_MESSAGE,
+            "messages": [message],
+            # The order has no visible refund request any more; routes a later /order/init like a fresh order.
+            "order_has_refund_request": False,
         }
 
     async def return_refund_chat_node(self, state: CustomerSupportState) -> dict[str, Any]:
@@ -732,6 +759,9 @@ class CustomerSupportAgent:
         return "order_init_done"
 
     def route_return_refund(self, state: CustomerSupportState) -> str:
+        # First: the process/ chat flags of the session being canceled are still set.
+        if state.get("proceed_to_cancel_return_refund"):
+            return "return_refund_cancel"
         if not state.get("initial_return_refund_decision"):
             return "return_refund_init"
         elif state.get("proceed_to_process_return_refund") and not state.get("rr_being_processed"):
@@ -799,6 +829,7 @@ class CustomerSupportAgent:
                                        "return_refund_init": "initial_return_refund_decision_node",
                                        "return_refund_process": "return_refund_process_node",
                                        "return_refund_chat": "return_refund_chat_node",
+                                       "return_refund_cancel": "return_refund_cancel_node",
                                        "return_refund_done_or_unknown": END,
                                        "order_init": "retrieve_target_order_node",
                                        "order_init_done": "order_continue_chat_node"})
@@ -848,6 +879,9 @@ class CustomerSupportAgent:
 
         builder.add_node("return_refund_process_node", self.return_refund_process_node)
         builder.add_edge("return_refund_process_node", "mark_summarize_due_node")
+        # CSA-33: like /process, a cancel is a decision worth summarizing into long-term memory right away.
+        builder.add_node("return_refund_cancel_node", self.return_refund_cancel_node)
+        builder.add_edge("return_refund_cancel_node", "mark_summarize_due_node")
         # Eventually need to move summarize content to customer_support_utils so that we can summarize the result after human review come back from slack
         builder.add_node("return_refund_chat_node", self.return_refund_chat_node)
         builder.add_conditional_edges("return_refund_chat_node", self.route_by_message_threshold, summarize_due_or_end)
