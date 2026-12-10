@@ -1,21 +1,49 @@
 services:
-  custom-support:
+  customer-support:
+    container_name: customer-support
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.main
     ports:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      # This will override the REDIS_URL in .env, which is necessary because the redis container is not on localhost but on the docker network.
+      # However, conftest and start dev server is at the localhost network and need REDIS_URL pointing to localhost in the .env file to work. 
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
     volumes:
       # CHECKPOINT_DB/STORE_DB from .env resolve (via main.py's DATA_DIR) to
       # /app/data/<filename> — mounting it here is what makes that durable.
-      - ./data:/app/data
+      - memory_data:/app/data
     restart: unless-stopped
+    depends_on:    
+        redis:
+          condition: service_healthy
+
+  slack-webhook:
+    container_name: slack-webhook
+    build:
+      context: .
+      dockerfile: Dockerfile.slack_webhook
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      # This will override the REDIS_URL in .env, which is necessary because the redis container is not on localhost but on the docker network.
+      # However, conftest and start dev server is at the localhost network and need REDIS_URL pointing to localhost in the .env file to work. 
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+    volumes:
+      - memory_data:/app/data
+    restart: unless-stopped
+    depends_on:    
+        redis:
+          condition: service_healthy
 
   redis:
     image: redis:7.4-alpine
-    container_name: custom-support-redis
+    container_name: redis
     restart: unless-stopped
     ports:
       - "6379:6379"
@@ -26,6 +54,17 @@ services:
       --save 60 1
     volumes:
       - redis_data:/data
+    environment:
+      # redis-cli reads the password from here, so it stays out of the healthcheck command line (docker inspect / ps).
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    healthcheck:
+      # redis-cli exits 0 even on NOAUTH/WRONGPASS/LOADING errors, so require an actual PONG.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
 volumes:
   redis_data:
+  memory_data:

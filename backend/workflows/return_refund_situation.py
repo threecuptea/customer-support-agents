@@ -1,6 +1,6 @@
 """Deterministic choice of the ONE situation that applies in return_refund_chat_node (CSA-26).
 
-Mirrors workflow/order_situation.py: code decides which situation we are in and only that situation's text goes to the
+Mirrors workflows/order_situation.py: code decides which situation we are in and only that situation's text goes to the
 LLM, so a rule written for one situation cannot contradict or shift the behaviour of another. The decision is a
 Langfuse span (input + output), so a wrong reply can be traced to either a wrong situation or a wrong LLM answer.
 
@@ -21,7 +21,7 @@ from enum import StrEnum
 from langfuse import observe
 
 from models.customer_support_model import OrderRefundStatus
-from workflow.customer_support_utils import RETURN_POLICY
+from workflows.customer_support_utils import RETURN_POLICY
 
 
 class ReturnRefundSituation(StrEnum):

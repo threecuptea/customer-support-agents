@@ -24,7 +24,7 @@ When instructed to build a feature:
 ```bash
 USE_MOCK_LLM=true uv run pytest -v   # run all backend tests
 RUN_LLM_TESTS=1 uv run pytest -m llm -s # for LLM harness tests
-# Variants, (default temperature 0; LLM_TRIALS=20 for fewer flukes, and default model is gpt-4o-mini ),  
+# Variants, (default temperature 0; LLM_TRIALS=20 for fewer flukes, and default model is gpt-4.1-mini ),  
 LLM_MODEL=gpt-4.1 [LLM_TEMPERATURE=0.7] [LLM_TRIALS=5] RUN_LLM_TESTS=1 uv run pytest -m llm -s  
 # Token usage/ cost of the chat nodes (see "LLM cost harness and prompt caching" below): write a per-node summary,
 # then diff two summaries (e.g. before vs. after a prompt change, or model A vs. model B)
@@ -46,7 +46,7 @@ npm run test:watch   # vitest watch mode
 # npm run lint         # eslint — not yet configured (next lint prompts interactively; no eslint config committed)
 ```
 
-### Start customer-support-agents integrated with Slack in dev
+### Start customer-support-agents integrated with Slack separately in dev
 
 ```bash
 uv run uvicorn --timeout-keep-alive 75 main:app --reload
@@ -55,12 +55,19 @@ uv run uvicorn --port 8080 slack_webhook:app --reload
 ngrok http 8080 --url https://uncloak-aviator-cradling.ngrok-free.dev # ngrok requires setting up secret key, adjust with your URL.
 ```
 
-### Docker (run from repo root)
+### Start customer-support-agents integrated with Slack using Docker (run from repo root)
 
 ```bash
 scripts/start-mac.sh   # docker compose up --build -d
+ngrok http 8080 --url https://uncloak-aviator-cradling.ngrok-free.dev # This should run separately and only need to run in dev 
 scripts/stop-mac.sh    # docker compose down
 ```
+
+### Start two docker containers: customer-support and slack-webhook using docker compose
+```bash
+# it starts customer-support built on Dockerfile.main, slack_webhook built on Dockerfile.slack_webhook and redis services
+docker compose up -d
+``` 
 
 ### START redis server via docker if it is not running or in dev environment
 
@@ -84,15 +91,19 @@ There is an OPENAI_API_KEY in the .env file in the project root.
 
 ## Technical design
 
-The entire project is packaged into a Docker container.
+The entire project is packaged into two Docker containers: `customer-support` and `slack-webhook`.
 
-The backend is in `backend/` — a `uv` project (Python 3.12) using FastAPI.  I follow a consistent architect design across all my projects.  All sub-domains: `auth`, `approval` and `customer_support` are organized into `routes` and `services` and `models` folders. I also added a `workflow` folder that all LangGraph workflows: `approval.py` and `customer_support.py` reside in.
+The backend is in `backend/` — a `uv` project (Python 3.12) using FastAPI.  I follow a consistent architect design across all my projects.  All sub-domains: `auth`, `approval` and `customer_support` are organized into `routes` and `services` and `models` folders. I also added a `workflows` folder that all LangGraph workflows: `approval.py` and `customer_support.py` reside in.
 
 There are two FastAPI apps: `main.py` and `slack_webhook.py`. The former is the major APIs supports all customers' support functions and   CSR's draft `approval` function. `slack_webhook.py` is for Slack to postback interactive payload then update the refund request status accordingly. To support apps, I added `adapters` folder that contains `slack_adapter.py` and `redis_adapter.py`
 
 The frontend is in `frontend/` — Next.js 16, React 19, Tailwind 4. It will be statically exported (`next.config.ts` → `output: "export"`) to `frontend/out/`.
 
-Officially, we are using one Docker container deployment with one entry point. In Dockerfile,  API build will copy static output `frontend/out/` from `frontend-build` to its build and mount it so that FastAPI can serve them at runtime at port `:8000`. A docker container can be started with `scripts/start-xxxx.sh` (`xxxx` is a placehold).  In dev, it's easier to deploy `backend` and `frontend` separately. Start backend `uv run uvicorn --timeout-keep-alive 75 main:app --reload` at the backend folder and start `npm run dev` at the frontend folder. Use `localhost:3000` Next.js port to proxy to`localhost:8000` FastAPI port.
+`customer-support` docker container is built upon `Dockerfile.main` which icludes `main.py`. In Dockerfile.main,  `main:app` API build will copy static output `frontend/out/` from `frontend-build` to its build and mount it so that FastAPI `main:app` can serve them at runtime at port `:8000`. 
+
+`slack-webhook` is built upon `Dockerfile.slack_webhook` which include slack_webhook.py. `slack_webhook:app` will host at port `:8080` and receive interactive payload postback from Slack.
+
+Those two containers can be started with `scripts/start-xxxx.sh` (`xxxx` is a placehold).  In dev, it's easier to deploy `backend (customer-support)`, `frontend` and `slack-webhook` separately. Start backend `uv run uvicorn --timeout-keep-alive 75 main:app --reload` at the backend folder and start `npm run dev` at the frontend folder. Use `localhost:3000` Next.js port to proxy to`localhost:8000` FastAPI port. Start slack-webhook with `uv run uvicorn --port 8080 slack_webhook:app --reload` at the backend folder in the third window. In either cases, you do need to start `ngrok http 8080 --url https://uncloak-aviator-cradling.ngrok-free.dev` in a separate window in dev environment.
 
 I decide to build `customer-support-agents` in DEMO_MODE because return refund involves the product return window. The data in database will be stale and not testable.  I dynamically adjust data in memory in DEMO mode so that they always be testable.  In a real-world, customer, order, inventory, return, and refund should be in the company's persistent stores.
 
@@ -177,6 +188,7 @@ Rules future code must keep. One line each; the ticket note (`docs/impl/`) has t
 - **Both chat nodes pick ONE situation in code** (`determine_order_situation`, `determine_return_refund_situation`, each a Langfuse span) before calling the LLM. → [CSA-26](docs/impl/CSA-26-prompt-caching.md)
 - **`get_llm()` always sets a timeout and retries** (`LLM_TIMEOUT` 30 s, `LLM_MAX_RETRIES` 2). Output length is the latency lever we control, so keep chat replies short. OpenAI priority tier was rejected. Read Langfuse data with the v2 observations API (v1 traces endpoint removed). → [CSA-27](docs/impl/CSA-27-llm-latency.md)
 - **Every customer-support graph invoke goes through `_locked_ainvoke`** (`services/customer_support_service.py`), under the thread's `asyncio.Lock` (`app.state.summaries`); never a `threading.Lock`. Request flows end at `mark_summarize_due_node`; the summary runs in a background task; request inputs reset `summarize_due`/ `summarize_on_exit`. API tests that read the checkpoint use `SummaryDrainingTestClient`. → [CSA-30](docs/impl/CSA-30-background-summary.md)
+- **Any Pydantic model or enum stored in graph state must be added to shared/serde_registry.py** to prevent LANGGRAPH_STRICT_MSGPACK warning coming back. See CSA-32 implementation notes for the details.
 
 ## Color Scheme
 

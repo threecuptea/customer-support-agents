@@ -6,8 +6,8 @@ import pytest
 
 from models.customer_support_model import OrderStructuredOutput
 from tests.llm_harness.cases import build_order_continue_state
-from workflow.customer_support import CustomerSupportAgent
-from workflow.order_situation import (
+from workflows.customer_support import CustomerSupportAgent
+from workflows.order_situation import (
     PRIOR_LOST_SHIPMENT, PRIOR_OTHER, PRIOR_PENDING_CANCEL, PRIOR_TOPICS, OrderSituation, determine_order_situation,
 )
 
@@ -133,7 +133,7 @@ def test_revisit_with_no_topic_stays_a_revisit_with_none():
 
 
 # ---- step 3 (texts only; not wired into the node yet) ------------------------------------------
-from workflow.order_situation import ALWAYS_ON_TEXT, SITUATION_TEXT, render_situation_text
+from workflows.order_situation import ALWAYS_ON_TEXT, SITUATION_TEXT, render_situation_text
 
 
 def test_every_situation_has_a_text():
@@ -176,7 +176,7 @@ def test_always_on_text_has_no_situation_specific_rules():
 
 # ---- code veto of impossible escalations (CSA-19 step 3)
 from models.customer_support_model import ESCALATE_REASON
-from workflow.order_situation import escalation_allowed
+from workflows.order_situation import escalation_allowed
 
 
 def test_escalation_vetoed_on_first_revisit_situations():

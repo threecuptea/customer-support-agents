@@ -1,5 +1,5 @@
 from scripts.export_faq import OUTPUT_PATH, render
-from workflow.customer_support_utils import FAQs
+from workflows.customer_support_utils import FAQs
 
 
 def test_faq_export_is_up_to_date():
@@ -7,6 +7,6 @@ def test_faq_export_is_up_to_date():
     expected = render(FAQs)
     assert committed == expected, (
         "frontend/lib/faq.ts is stale relative to FAQs in "
-        "workflow/customer_support_tools.py. Run "
+        "workflows/customer_support_tools.py. Run "
         "`uv run python -m scripts.export_faq` (from backend/) and commit the result."
     )

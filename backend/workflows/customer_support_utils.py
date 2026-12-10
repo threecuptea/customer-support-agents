@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 import os
 from datetime import datetime, timedelta
 from langgraph.store.base import BaseStore
-from memory import load_user_memory, is_hitl_key
+from shared.memory import load_user_memory, is_hitl_key
 
 
 load_dotenv(override= True)

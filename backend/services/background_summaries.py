@@ -7,7 +7,7 @@
 - strong references to the background summary tasks (asyncio keeps only weak ones), so `drain()` can wait for them
   on shutdown, before the checkpointer/ store and LangFuse are closed.
 
-An in-process lock is enough because the app runs as a single uvicorn process (the Dockerfile has no `--workers`);
+An in-process lock is enough because the app runs as a single uvicorn process (the Dockerfile.main has no `--workers`);
 revisit (e.g. a Redis lock) if workers are ever added.
 It must be an `asyncio.Lock`: a `threading.Lock` waiting inside a coroutine would block the whole event loop.
 """

@@ -52,3 +52,26 @@ The decision that I set up slack_webhook as a separate FastAPI app has an unexpe
 ## Conversation summaries run in the background
 
 `summarize_node` compresses a thread's messages into `summary` and long-term memory. Request flows never wait for it: they end at `mark_summarize_due_node`, and the service runs the summary on the same thread in a background `asyncio` task after the response is returned. A per-thread `asyncio.Lock` makes the next request (or Exit) on that thread wait for an unfinished summary, so two runs never write one thread's checkpoint at the same time. Exit summarizes too, and skips the LLM when nothing is new. Details, rejected options and measurements: [CSA-30](impl/CSA-30-background-summary.md)
+
+## Deployment: two containers plus Redis
+
+`docker compose up` (or `scripts/start-<os>.sh`) runs three services on the compose network:
+
+```mermaid
+flowchart LR
+    Browser -->|":8000"| CS["customer-support<br/>Dockerfile.main<br/>main:app + frontend/out"]
+    Slack -->|"ngrok → :8080"| WH["slack-webhook<br/>Dockerfile.slack_webhook<br/>slack_webhook:app"]
+    CS -->|"redis:6379"| R[("redis<br/>refund requests")]
+    WH -->|"redis:6379"| R
+    CS --- V[("memory_data volume<br/>/app/data: checkpoints.sqlite, stores.sqlite")]
+    WH --- V
+    CS -->|"Slack API"| Slack
+```
+
+- **One image per app.** This follows the decision above to keep `slack_webhook:app` separate from `main:app`. `Dockerfile.main` builds the Next.js static export and serves it with the API on `:8000`. `Dockerfile.slack_webhook` has no frontend stage and copies only what the webhook imports (`slack_webhook.py`, `shared/`, `adapters/`, `models/slack_model.py`, `models/customer_support_model.py`), so the public-facing container carries the least code.
+- **Shared code lives in `backend/shared/`** (`paths.py`, `memory.py`, `text_safety.py`, `helper.py`, `serde_registry.py`), so the webhook never imports `main` or the workflows.
+- **Redis is reached by service name.** `.env` keeps `REDIS_URL=...@localhost:6379` for running the apps separately in dev and for tests. Compose overrides it with `REDIS_URL=...@redis:6379` for both app containers, because inside a container `localhost` is the container itself.
+- **The two apps share the LangGraph store.** The webhook writes the CSR's decision into long-term memory (`human_review`), and `main:app` reads it on the customer's next visit. Both containers mount the `memory_data` named volume at `/app/data`, where `shared/paths.py` resolves `CHECKPOINT_DB`/`STORE_DB`. SQLite needs file locking that works across the two processes, and a named volume (a real Linux filesystem inside Docker) provides that reliably, unlike a macOS bind mount. In production this is replaced by Postgres (`AsyncPostgresSaver`/`AsyncPostgresStore`), and the volume goes away.
+- **Checkpoint serializer.** Every saver is built with `shared/serde_registry.get_checkpoint_serde()`. Its explicit allow-list makes deserialization strict: a model or enum in graph state that is not registered comes back from a checkpoint as a plain `dict`. Only the model held directly in a state field, and enums at any depth, are checked; nested models are rebuilt by their parent's validation. `tests/test_serde_registry.py` fails when a new state type is missing.
+
+Details and gotchas: [CSA-32](impl/CSA-32-restructure-dockers.md)

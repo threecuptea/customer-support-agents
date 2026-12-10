@@ -6,8 +6,8 @@ import pytest
 
 from models.customer_support_model import OrderRefundStatus, ReturnRefundStructuredOutput
 from tests.llm_harness.cases import FakeRedisAdapter, FakeStructuredLLM, build_return_refund_state
-from workflow.customer_support import CustomerSupportAgent
-from workflow.return_refund_situation import (
+from workflows.customer_support import CustomerSupportAgent
+from workflows.return_refund_situation import (
     RETURN_REFUND_SITUATION_TEXT, ReturnRefundSituation as S, determine_return_refund_situation, render_return_refund_situation_text,
     review_request_allowed,
 )

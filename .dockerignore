@@ -12,6 +12,7 @@ backend/__pycache__
 backend/**/__pycache__
 backend/checkpoints.sqlite
 backend/.pytest_cache
+backend/**/.claude
 
 # Local reference/backup files, not needed in the image
 *.bak

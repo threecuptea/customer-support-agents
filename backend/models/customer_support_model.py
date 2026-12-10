@@ -138,7 +138,7 @@ class FAQMatchResult(BaseModel):
     confidence_score: Annotated[float, Field(ge=0.0, le=1.0)]
 
 # What the customer's previous visit about THIS order was about. The values must equal
-# workflow.order_situation.PRIOR_TOPICS (checked by a test), which drives the situation choice.
+# workflows.order_situation.PRIOR_TOPICS (checked by a test), which drives the situation choice.
 OrderPriorTopic = Literal["lost_shipment", "pending_cancel", "other"]
 
 class OrderRevisitEval(BaseModel):
@@ -173,10 +173,10 @@ class CustomerSupportState(MessagesState):
     order_issue_resolved: bool = False
     # Number of replies order_continue_chat_node has given in this order thread; reset by /order/init.
     # Deterministic "has the conversation started?" signal (message counting is unreliable: summarize_node prunes
-    # old messages, and a revisit skips the static first reply). See workflow/order_situation.py.
+    # old messages, and a revisit skips the static first reply). See workflows/order_situation.py.
     order_turns: int = 0
     # Topic of the customer's previous visit about this order, classified when a revisit is detected.
-    # One of workflow.order_situation.PRIOR_TOPICS, or None.
+    # One of workflows.order_situation.PRIOR_TOPICS, or None.
     order_prior_topic: str | None = None
     exchange_return_reason: ExchangeOrReturnInput
     special_exchange_handling: bool = False

@@ -5,12 +5,12 @@ from tests.background import SummaryDrainingTestClient
 import pytest
 
 from models.customer_support_model import Customer, Order, OrderToReturn, ItemToReturn, CustomerContext, OrderRefundStatus
-from workflow.customer_support_utils import check_if_order_to_return_in_valid_state, get_initial_return_refund_decision, \
+from workflows.customer_support_utils import check_if_order_to_return_in_valid_state, get_initial_return_refund_decision, \
     ORIGINAL_ORDER_FOR_RETURN_IS_NOT_DELIVERED, NOT_A_VALID_PRODUCT_ID, NOT_A_VALID_RETURN_QUANTITY, group_memory
 import uuid
 from main import app
 import logging
-from memory import clean_user_memory
+from shared.memory import clean_user_memory
 from datetime import datetime, UTC
 
 logging.basicConfig(level="INFO")

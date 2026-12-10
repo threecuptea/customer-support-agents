@@ -1,4 +1,4 @@
-"""Regenerate frontend/lib/faq.ts from workflow/customer_support_tools.py's FAQs dict.
+"""Regenerate frontend/lib/faq.ts from workflows/customer_support_tools.py's FAQs dict.
 
 Run after editing FAQs: `uv run python -m scripts.export_faq` (from backend/).
 tests/test_faq_export_freshness.py fails the build if the committed file drifts
@@ -9,13 +9,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from workflow.customer_support_utils import FAQs
+from workflows.customer_support_utils import FAQs
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 OUTPUT_PATH = BACKEND_DIR.parent / "frontend" / "lib" / "faq.ts"
 
 HEADER = """// GENERATED FILE — do not hand-edit.
-// Source of truth: backend/workflow/customer_support_tools.py (FAQs dict).
+// Source of truth: backend/workflows/customer_support_tools.py (FAQs dict).
 // Regenerate with: uv run python -m scripts.export_faq (from backend/).
 
 export interface FaqEntry {

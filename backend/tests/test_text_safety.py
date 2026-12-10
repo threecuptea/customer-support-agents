@@ -1,4 +1,4 @@
-from text_safety import clean_free_text, slack_escape, human_reviews_prompt_block, HUMAN_REVIEWS_TAG
+from shared.text_safety import clean_free_text, slack_escape, human_reviews_prompt_block, HUMAN_REVIEWS_TAG
 
 
 def test_clean_free_text_removes_control_invisible_and_newlines():

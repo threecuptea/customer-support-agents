@@ -7,7 +7,7 @@ from __future__ import annotations
 from models.approval_model import ApprovalStart, ApprovalDecision
 from fastapi import HTTPException, Request
 import uuid
-from helper import parse_interrupt_info
+from shared.helper import parse_interrupt_info
 from langgraph.types import Command
 import logging
 import os

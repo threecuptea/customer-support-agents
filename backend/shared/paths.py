@@ -5,7 +5,7 @@ customer-support app, routes and workflow) just to find the data directory.
 """
 from pathlib import Path
 
-BACKEND_DIR = Path(__file__).resolve().parent
+BACKEND_DIR = Path(__file__).resolve().parent.parent
 # Anchored at the repo root (../data locally, /app/data in the single-container
 # image, since Docker's WORKDIR puts main.py at /app/backend). Resolving here
 # instead of leaving CHECKPOINT_DB/STORE_DB as bare relative paths means the

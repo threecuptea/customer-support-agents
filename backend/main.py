@@ -18,11 +18,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from collections.abc import AsyncGenerator
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from workflow.approval import build_approval_graph
-from workflow.customer_support import CustomerSupportAgent
+from workflows.approval import build_approval_graph
+from workflows.customer_support import CustomerSupportAgent
 from routes.approval import router as approval_router  # noqa: E402
 from routes.customer_support import router as chat_router # noqa: E402
 from routes.auth import router as auth_router # noqa: E402
@@ -30,13 +30,14 @@ from starlette.middleware.sessions import SessionMiddleware
 from adapters.redis_adapter import RefundRequestRedisAdapter
 from services.background_summaries import BackgroundSummaries
 from langfuse import get_client
+from shared.serde_registry import get_checkpoint_serde
 
 
 load_dotenv(override=True)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger(__name__)
 
-from paths import BACKEND_DIR, DATA_DIR, resolve_db_path as _resolve_db_path  # shared with slack_webhook.py
+from shared.paths import BACKEND_DIR, DATA_DIR, resolve_db_path as _resolve_db_path  # shared with slack_webhook.py
 
 
 @asynccontextmanager
@@ -81,6 +82,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
         async with AsyncSqliteSaver.from_conn_string(checkpoint_db) as saver:
             async with AsyncSqliteStore.from_conn_string(store_db) as store:
+                # AsyncSqliteSaver.from_conn_string takes no serde (unlike AsyncPostgresSaver's), so set it here.
+                saver.serde = get_checkpoint_serde()
                 logger.info("In demo mode, initializing durable AsyncSqliteSaver at %s", checkpoint_db)
                 logger.info("In demo mode, initializing durable AsyncSqliteStore at %s", store_db)
                 app.state.approval_graph = build_approval_graph(checkpointer=saver)
@@ -92,7 +95,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         from langgraph.checkpoint.postgres import AsyncPostgresSaver
         from langgraph.store.postgres import AsyncPostgresStore
         # not testing the connection here in production
-        async with AsyncPostgresSaver.from_conn_string(f'{connection_url}/checkpointer') as saver:
+        async with AsyncPostgresSaver.from_conn_string(f'{connection_url}/checkpointer', serde=get_checkpoint_serde()) as saver:
             async with AsyncPostgresStore.from_conn_string(f'{connection_url}/store') as store:
                 app.state.approval_graph = build_approval_graph(checkpointer=saver)
                 app.state.support_graph = CustomerSupportAgent(checkpointer=saver, store=store, redis_adapter=app.state.redis_adapter).build_support_graph()
@@ -101,7 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     else:
         logger.info("Using in-memory MemorySaver and InMemoryStore")
-        saver = MemorySaver()
+        saver = InMemorySaver(serde=get_checkpoint_serde())
         store = InMemoryStore()
         app.state.approval_graph = build_approval_graph(checkpointer=saver)
         app.state.support_graph = CustomerSupportAgent(checkpointer=saver, store=store, redis_adapter=app.state.redis_adapter).build_support_graph()
@@ -138,7 +141,7 @@ app.add_middleware(
 
 # --- Static frontend (Next.js `output: "export"` build) ---------------------
 # In the single-container image, `frontend/out` is copied next to this file
-# (see Dockerfile). It won't exist when running the backend standalone in dev
+# (see Dockerfile.main). It won't exist when running the backend standalone in dev
 # (`npm run dev` serves the frontend separately in that case).
 FRONTEND_DIR = BACKEND_DIR.parent / "frontend" / "out"
 

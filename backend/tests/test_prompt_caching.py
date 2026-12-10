@@ -4,7 +4,7 @@ OpenAI caches the longest previously-seen prompt PREFIX, from 1,024 tokens on. S
 SystemMessage first (cacheable) and everything per call after it. These tests fail if a per-call value leaks into the
 static part (the prefix would differ per call and the cache would be lost) or if the return/ refund static part
 shrinks below the minimum. order_continue_chat_node's static prompt (~330 tokens) is below it ON PURPOSE: padding it was
-measured and did not pay off (see ORDER_STATIC_PROMPT in workflow/order_situation.py); it keeps the same layout.
+measured and did not pay off (see ORDER_STATIC_PROMPT in workflows/order_situation.py); it keeps the same layout.
 The real cache hit is checked against the API by
 tests/test_llm_chat_nodes.py::test_return_refund_chat_node_hits_the_prompt_cache.
 """
@@ -15,9 +15,9 @@ import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 from models.customer_support_model import OrderRefundStatus, OrderStructuredOutput, ReturnRefundStructuredOutput
 from tests.llm_harness.cases import FakeRedisAdapter, FakeStructuredLLM, build_order_continue_state, build_return_refund_state
-from workflow.customer_support import CustomerSupportAgent
-from workflow.order_situation import ORDER_STATIC_PROMPT, PRIOR_LOST_SHIPMENT
-from workflow.return_refund_situation import RETURN_REFUND_STATIC_PROMPT
+from workflows.customer_support import CustomerSupportAgent
+from workflows.order_situation import ORDER_STATIC_PROMPT, PRIOR_LOST_SHIPMENT
+from workflows.return_refund_situation import RETURN_REFUND_STATIC_PROMPT
 
 OPENAI_CACHE_MIN_TOKENS = 1024
 

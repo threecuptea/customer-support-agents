@@ -25,7 +25,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from workflow.llm import get_llm
+from workflows.llm import get_llm
 
 logger = logging.getLogger(__name__)
 

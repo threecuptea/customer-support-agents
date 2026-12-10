@@ -2,8 +2,8 @@
 from datetime import datetime, timezone
 
 from models.customer_support_model import Customer, Order, OrderToReturn, ItemToReturn
-from workflow.customer_support_utils import get_initial_return_refund_decision
-from workflow.order_situation import ALWAYS_ON_TEXT, render_refund_request_facts
+from workflows.customer_support_utils import get_initial_return_refund_decision
+from workflows.order_situation import ALWAYS_ON_TEXT, render_refund_request_facts
 
 
 def _order() -> Order:

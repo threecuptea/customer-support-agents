@@ -1,7 +1,7 @@
 """get_llm() override handling, tested without any network call by faking init_chat_model."""
 import pytest
 
-import workflow.llm as llm_module
+import workflows.llm as llm_module
 
 
 @pytest.fixture()
