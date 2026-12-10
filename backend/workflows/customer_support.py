@@ -281,7 +281,7 @@ class CustomerSupportAgent:
         situation = determine_order_situation(
             status=target_order.status, is_revisit=bool(state.get('order_is_revisit')),
             prior_topic=state.get("order_prior_topic"), turns=turns)
-        # determine_order_situation is a Langfuse span (input + output); see workflow/order_situation.py.
+        # determine_order_situation is a Langfuse span (input + output); see workflows/order_situation.py.
         situation_text = render_situation_text(
             situation,
             deadline=(target_order.order_date + timedelta(days=7)).isoformat(),

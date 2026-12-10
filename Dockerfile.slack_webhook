@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir uv
 COPY backend/slack_webhook.py backend/pyproject.toml backend/uv.lock ./backend/
 COPY backend/shared ./backend/shared
 COPY backend/adapters ./backend/adapters
-COPY backend/models/slack_model.py  backend/models/customer_support_model.py ./backend/models/
+COPY backend/models/slack_model.py  backend/models/customer_support_model.py backend/models/__init__.py ./backend/models/
 
 
 WORKDIR /app/backend

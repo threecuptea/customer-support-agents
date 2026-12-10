@@ -1,5 +1,5 @@
 // GENERATED FILE — do not hand-edit.
-// Source of truth: backend/workflow/customer_support_tools.py (FAQs dict).
+// Source of truth: backend/workflows/customer_support_tools.py (FAQs dict).
 // Regenerate with: uv run python -m scripts.export_faq (from backend/).
 
 export interface FaqEntry {

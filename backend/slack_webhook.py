@@ -44,6 +44,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # We are not persisting any business entities in demo_mode (local)
         from langgraph.store.sqlite.aio import AsyncSqliteStore           
         async with AsyncSqliteStore.from_conn_string(store_db) as store:
+            logger.info("In slack_webhook, initializing durable AsyncSqliteStore at %s", store_db)
             app.state.store = store
             yield 
     elif not demo_mode and connection_url:    

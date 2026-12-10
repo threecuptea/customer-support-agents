@@ -66,7 +66,7 @@ The diagram below is the compiled LangGraph for the customer-support flow. Each 
 - **Exchange/ return and refund**: `exchange_return_reason_recommendation_node`(Function response node) -> `initial_return_refund_decision_node`(Function response node) -> `return_refund_process_node`(Function response node) if decide to process, with `return_refund_chat_node`(LLM chat node) for questions along the way.
 - **Summarize:** `summarize_node` (LLM response node) summarize recent conversations into long-term memory. `mark_summarize_due_node`(state change node) marks the graph as `summarize_due` state so that a background `summarize` task will be scheduled. `summarize_node` will be invoked either by a background `summarize` task or invoked by `summarize_on_exit` API call directly.
 
-The diagram is generated: run `backend/workflow/draw_workflow_images.ipynb` and paste the output of `draw_mermaid()` here.
+The diagram is generated: run `backend/workflows/draw_workflow_images.ipynb` and paste the output of `draw_mermaid()` here.
 
 ```mermaid
 ---
@@ -220,12 +220,12 @@ LangFuse helps us keep track of LLM token usages & breakdowns, cost and latency.
 ### Cover multi-step and multi-run workflow
 **customer-support-agents** is complicated as shown in the worflow diagram.  Order inquiry topics can range from a 'pending' order, tracking an order in 'transit', find the whereabouts of a lost shipment to listen to the customer's complaint about items received and more. Each topic might involve multiple-run chats with LLM.  Returns for refunds require multiple steps: validate the state of a return order, fill out the refund request and return order and items, calcualate amount to be refund and convey the initial decision and ask if the customer proceed to process and chat along the way. `customer-support-agents` is a multi-step, multi-run (invocation) AI system overall. I elaborate how I build such an application in [AI System Design & Philosophy](#ai-system-design--philosophy) section.
 
-### A multi-Tenant application by role (RBAC)
+### Multi-Tenant application by role (RBAC)
 Users will be assigned to `csr` role if users match predefined CSR_WHITELIST or CSR_DOMAINS. Users will be assigned to `customer` role if we identify the customer as a valid customer in our system. `routes/auth.py` and `services/auth_service` are reponsible to authenticate and authorize a role when an user login and set it in the `request.session.role` variable and clear the session variable when the user fails to authenticate so there won't a security leak. 
 
 UI has guarded **customer-support-agent** by role. It's important for Fast API Route as the gateway to backend components enforces RBAC too so that hacker cannnot bypass UI and hack via OpenAPI or Swagger. All API endpoints in `routes/customer_support.py` are guarded by FastAPI `Depends`: restrict_to_customer RoleCheck and All API endpoints in `routes/approval.py` are guarded by FastAPI `Depends`: restrict_to_csr one. RoleCheck checks against `request.session.role` and return 401 Unauthorized if `request.session.role` does not exist or return 403 Forbidden when the assigned role is not authorized for the service.
 
-### Python Testing
+### Complete Python Testings
 Automates unit, API, integration and e2e tests (API-> Slack -> CSA Webhook) with FastAPI TestClient, pytest, fixture, customized markers
 
 ## AI System Design & Philosophy
@@ -240,7 +240,7 @@ I built **customer-support-agent** based upon the principle: use **deterministic
 
 I decide to build `customer-support-agents` in DEMO_MODE because return refund involves the product return window. The data in database will be stale and not testable.  I dynamically adjust data in memory in DEMO mode so that they are always testable. Also this intends to plug into clients' existing persitent order/ inventory and adjust accordingly rather than re-invent the whole order/ inventory system.
 
-**customer-support-agents** is a substantial project even though it runs in DEMO_MODE.  See [Commands in CLAUDE.md](./CLAUDE.md#commands) and [Technical design in CLAUDE.md](./CLAUDE.md#technical-design) for the details.
+**customer-support-agents** is a substantial project even though it runs in DEMO_MODE.  See [Commands in CLAUDE.md](./CLAUDE.md#commands) and [Technical design in CLAUDE.md](./CLAUDE.md#technical-design) and [Deployment: two containers plus Redis ](docs/architecture.md#deployment-two-containers-plus-redis)
 
 ## LICENSE
 

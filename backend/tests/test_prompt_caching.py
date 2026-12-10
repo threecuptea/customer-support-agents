@@ -4,7 +4,7 @@ OpenAI caches the longest previously-seen prompt PREFIX, from 1,024 tokens on. S
 SystemMessage first (cacheable) and everything per call after it. These tests fail if a per-call value leaks into the
 static part (the prefix would differ per call and the cache would be lost) or if the return/ refund static part
 shrinks below the minimum. order_continue_chat_node's static prompt (~330 tokens) is below it ON PURPOSE: padding it was
-measured and did not pay off (see ORDER_STATIC_PROMPT in workflow/order_situation.py); it keeps the same layout.
+measured and did not pay off (see ORDER_STATIC_PROMPT in workflows/order_situation.py); it keeps the same layout.
 The real cache hit is checked against the API by
 tests/test_llm_chat_nodes.py::test_return_refund_chat_node_hits_the_prompt_cache.
 """

@@ -1,4 +1,4 @@
-# Stop the Prelegal stack on Windows.
+# Stop the Customer Support Agent and Slack Webhook stacks on Windows.
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
