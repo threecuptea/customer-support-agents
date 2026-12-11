@@ -159,3 +159,21 @@ def test_update_refund_request_if_status_concurrency(client, redis_client):
 
     
      
+
+
+def test_canceled_requests_are_hidden_unless_asked_for(client, redis_client):
+    """CSA-33: a canceled request stays in Redis (audit trail) but both retrieves hide it by default."""
+    adapter = client.app.state.redis_adapter
+    rr = seed_refund_request(redis_client, status="canceled")
+    order_id = rr.returned_order.origin_order_id
+    redis_client.rpush(f"rr:by_order:{order_id}", f"rr:{rr.refund_request_id}")
+
+    assert client.portal.call(adapter.retrieve_refund_request, rr.refund_request_id) is None
+    assert client.portal.call(adapter.retrieve_refund_requests_by_order, order_id) == []
+    # csa_only stays the 2nd positional argument
+    assert client.portal.call(adapter.retrieve_refund_request, rr.refund_request_id, True, False).status == "canceled"
+    assert [r.status for r in client.portal.call(adapter.retrieve_refund_requests_by_order, order_id, True, False)] == ["canceled"]
+    # and a canceled request can never be decided again
+    outcome, current = client.portal.call(adapter.update_refund_request_if_status, rr.refund_request_id, "pending",
+                                          lambda r: r.model_copy(update={"status": "auto_approve"}))
+    assert outcome == "status_mismatch" and current.status == "canceled"

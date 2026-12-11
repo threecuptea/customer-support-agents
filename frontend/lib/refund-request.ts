@@ -27,7 +27,7 @@ export interface ReturnedOrder {
 export interface RefundRequest {
   refund_request_id: number;
   request_date: string;
-  status: string; // pending | auto_approve | auto_reject | wait_for_manual_review | manual_approve | manual_reject | manual_flag
+  status: string; // pending | auto_approve | auto_reject | wait_for_manual_review | manual_approve | manual_reject | manual_flag | canceled
   requires_manual_approval: boolean;
   requires_manual_approval_reason: string | null;
   notes_for_human_review_override: string | null;
@@ -64,8 +64,26 @@ export function statusLabel(status: string): string {
       return "Rejected after human review";
     case "manual_flag":
       return "Flagged for follow-up";
+    case "canceled":
+      return "Canceled";
     default:
       return status;
+  }
+}
+
+// Badge colours by what the status asks of the customer (CSA-33): red needs their action now (pending), orange is
+// worth watching (with a human reviewer), green/ dark is final.
+export function statusTone(status: string): string {
+  switch (status) {
+    case "pending":
+      return "bg-red-50 text-red-700 border-red-300";
+    case WAITING_FOR_REVIEW:
+      return "bg-orange-50 text-orange-700 border-orange-300";
+    case "auto_approve":
+    case "manual_approve":
+      return "bg-emerald-50 text-emerald-700 border-emerald-300";
+    default:
+      return "bg-gray-100 text-gray-900 border-gray-300";
   }
 }
 
@@ -92,5 +110,31 @@ export async function fetchRefundRequestForOrder(orderId: number): Promise<Refun
     return list.reduce((a, b) => (b.refund_request_id > a.refund_request_id ? b : a));
   } catch {
     return undefined;
+  }
+}
+
+// Exactly one of the two is set: `error` when the cancel failed, otherwise the agent's `response`.
+export interface CancelResult {
+  response: string | null;
+  error: string | null;
+}
+
+// POST /return_refund/cancel (CSA-33): cancels the customer's `pending` refund request of this thread's order. The
+// backend keeps the record as `canceled` and hides it from every read, so callers clear their copy on success.
+export async function cancelRefundRequest(threadId: string): Promise<CancelResult> {
+  try {
+    const res = await fetch(`${API_URL}/support/return_refund/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ thread_id: threadId }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      return { response: null, error: body?.detail ?? `HTTP ${res.status}` };
+    }
+    const data = (await res.json()) as { response: string };
+    return { response: data.response, error: null };
+  } catch {
+    return { response: null, error: "Could not reach support. Please try again." };
   }
 }

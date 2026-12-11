@@ -118,7 +118,7 @@ class ReturnedOrder(BaseModel):
 class RefundRequest(BaseModel):
     refund_request_id: Annotated[int, Field(ge=0)] = 0
     request_date: datetime
-    status: Literal["pending", "auto_approve", "auto_reject", "wait_for_manual_review", "manual_approve", "manual_reject", "manual_flag"] = 'pending'
+    status: Literal["pending", "auto_approve", "auto_reject", "wait_for_manual_review", "manual_approve", "manual_reject", "manual_flag", "canceled"] = 'pending'
     requires_manual_approval: bool = False
     requires_manual_approval_reason: str | None = None
     notes_for_human_review_override: str | None = None 
@@ -186,6 +186,9 @@ class CustomerSupportState(MessagesState):
     desire_to_chat_return_refund: bool = False
     request_human_review_return_refund: bool = False
     notes_for_human_review_override: str = None
+    # CSA-33: the customer pressed 'Cancel' (or confirmed it on Exit) on a pending refund request. Reset by every other
+    # request flow in the service's `_ainvoke_graph`, so a failed cancel never hijacks the next request.
+    proceed_to_cancel_return_refund: bool = False
     summarize_on_exit: bool = False
     # CSA-30: set by mark_summarize_due_node; the service then runs summarize_node in the background, after the response.
     summarize_due: bool = False
@@ -284,6 +287,9 @@ class ReturnRefundProcessRequest(BaseModel):
     thread_id: Annotated[str, Field(min_length=1)]
     notes_for_human_review_override: str | None = None
     turn_off_slack_integration_for_test: bool = False
+
+class ReturnRefundCancelRequest(BaseModel):
+    thread_id: Annotated[str, Field(min_length=1)]
 
 class ReturnRefundProcessResponse(GenericResponse):
     rr_in_process: RefundRequest | None = None

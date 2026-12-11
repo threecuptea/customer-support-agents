@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithOrderInquiry, jsonResponse } from "../../../lib/test-utils";
 import { Order } from "../../../lib/auth-context";
@@ -519,6 +519,27 @@ describe("OrderInquiryPage", () => {
         expect(await screen.findByText("Sorry to hear that.")).toBeInTheDocument();
         expect(initMock).not.toHaveBeenCalled();
       });
+    });
+
+    it("Exit with a pending request exits without asking: it is canceled on the return screen (CSA-33)", async () => {
+      const fetchMock = await openDeliveredOrder([refundRequest()]);
+      fetchMock.mockResolvedValue(jsonResponse(null)); // /support/exit, /auth/logout
+      await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
+
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/return_refund/cancel"))).toBe(false);
+    });
+
+    it.each([
+      ["pending", "Not processed yet", "bg-red-50"],
+      ["wait_for_manual_review", "Waiting for a human review", "bg-orange-50"],
+      ["manual_approve", "Approved after human review", "bg-emerald-50"],
+      ["auto_reject", "Rejected", "bg-gray-100"],
+    ])("colours the %s status badge by what it asks of the customer", async (status, label, tone) => {
+      await openDeliveredOrder([refundRequest({ status, decided_by: status === "pending" ? null : "Agent" })]);
+      const card = await screen.findByTestId("refund-request-card");
+      expect(within(card).getByText(label)).toHaveClass(tone);
     });
 
     it("shows no card and keeps the exchange/return button when the order has no request", async () => {

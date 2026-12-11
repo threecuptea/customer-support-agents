@@ -342,3 +342,18 @@ async def group_memory(store: BaseStore, user_id: Any, limit: int = 5, thread_id
     
 
 
+
+
+def blank_return_refund_state() -> dict[str, Any]:
+    """The return/ refund session fields of CustomerSupportState, reset: a fresh /return_refund/init starts from it and
+    the cancel node (CSA-33) returns to it, so the two can never drift apart."""
+    return {
+        "initial_return_refund_decision": None,
+        "proceed_to_process_return_refund": False,
+        "desire_to_chat_return_refund": False,
+        "request_human_review_return_refund": False,
+        "notes_for_human_review_override": None,
+        "rr_id_in_process": 0,
+        "rr_being_processed": False,
+        "proceed_to_cancel_return_refund": False,
+    }

@@ -4,11 +4,11 @@ from fastapi import APIRouter, Request, Depends
 import os
 from models.customer_support_model import ExchangeOrReturnOutput, GeneralSupportRequest, OrderInitRequest, OrderInitResponse, \
     GenericChatInput, RefundRequest, SummarizeOnExit, OrderToReturn, ExchangeOrReturnInput, GenericResponse, InitialReturnRefundResponse, \
-    ReturnRefundProcessRequest, ReturnRefundProcessResponse, ReturnRefundChatResponse
+    ReturnRefundProcessRequest, ReturnRefundProcessResponse, ReturnRefundChatResponse, ReturnRefundCancelRequest
 import logging
 from services.customer_support_service import invoke_general_others_workflow, invoke_order_init_workflow, invoke_order_continue_workflow, \
     invoke_exchange_return_recommendation_workflow, invoke_return_refund_init_workflow,  invoke_return_refund_process_workflow, \
-    invoke_return_refund_chat_workflow, invoke_summarize_on_exit, retrieve_refund_request, retrieve_refund_requests_by_order
+    invoke_return_refund_chat_workflow, invoke_return_refund_cancel_workflow, invoke_summarize_on_exit, retrieve_refund_request, retrieve_refund_requests_by_order
 from routes.role_checker import RoleChecker
 
 
@@ -58,6 +58,11 @@ async def return_refund_process(request_to_process: ReturnRefundProcessRequest, 
 async def return_refund_chat(support: GenericChatInput, request: Request = Depends(restrict_to_customer)) -> ReturnRefundChatResponse:
     logger.info(f"Chat about a return refund request for thread: {support.thread_id}")
     return await invoke_return_refund_chat_workflow(support, request)
+
+@router.post("/return_refund/cancel")
+async def return_refund_cancel(cancel: ReturnRefundCancelRequest, request: Request = Depends(restrict_to_customer)) -> GenericResponse:
+    logger.info(f"Cancel a return refund request for thread: {cancel.thread_id}")
+    return await invoke_return_refund_cancel_workflow(cancel, request)
 
 @router.get("/return_refund/{refund_request_id}")
 async def return_refund_get(refund_request_id: int, request: Request = Depends(restrict_to_customer)) -> RefundRequest | None:
