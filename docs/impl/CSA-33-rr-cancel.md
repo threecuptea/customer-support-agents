@@ -63,8 +63,12 @@ the customer believed they had canceled.
     already read the order's requests to adopt a pending one. No customer filter: every request of the thread's
     `target_order` is its customer's. 3 -> 2.
   - /cancel: no lookup by order and no pre-read. 2 -> 1.
-- **Short status facts (PR review).** The order chat's `_REFUND_STATUS_FACTS` are one line each, and the facts section
-  tells the LLM the customer sees the status and details on screen, so keep the answer short.
+- **Status-only facts (PR review).** The Return Card on screen is the focus, so the order chat's REFUND REQUEST FACTS
+  no longer repeat it: each request is `Request #<id>: status '<status>'.` plus a one-line `_REFUND_STATUS_FACTS`
+  sentence ("...was approved by a human reviewer."). Items, estimated refund, decided by and the reviewer's reason
+  are gone (so is the quoting of reviewer text there; the long-term `human_reviews` memory still carries it, quoted).
+  The section ends "do not repeat them and keep the answer short, but a pending request's button reminder above is
+  never left out".
 
 
 ## Gotchas
@@ -98,10 +102,13 @@ LLM harness (`RUN_LLM_TESTS=1`, temperature 0, `LLM_TRIALS=10`), Dec 10 2026, wi
 | Three buttons, no extra sentence | **37/40**: OC-17 (6/10 in a rerun), OC-18 (3-5/10), prompt-cache test | 40/40 |
 | Three buttons + "Name the three buttons exactly as quoted." | **40/40** | 40/40 |
 | PR review, "press 'Resume return request', then ..." + "Name all four buttons" | OC-14/17/18/19 40/40 | **OC-17 7/10** (OC-17 1/10, OC-18 0/10 with "Name the buttons") |
-| PR review, final: three buttons first, "(on the return screen, opened with 'Resume return request')" | **40/40** | **40/40** |
+| PR review: three buttons first, "(on the return screen, opened with 'Resume return request')" | **40/40** | **40/40** |
+| PR review, status-only facts + "keep the answer short and point to the card" | OC-18 7/10 | **OC-17 2/10, OC-18 0/10** |
+| PR review, final: status-only facts + "...but a pending request's button reminder above is never left out" | **40/40** | **40/40** |
 
 With Resume first, gpt-4o-mini often stopped at "press 'Resume return request' and follow the prompts". Listing the
-three actions first, with Resume as where to find them, fixed it. The full harness was run with the final wording on
+three actions first, with Resume as where to find them, fixed it. Telling it to keep answers short then made it drop
+the reminder entirely ("please check the Return Card for details and options"); the explicit exception fixed that. The full harness was run with the final wording on
 both models, Dec 10 2026.
 
 With three options gpt-4.1-mini often summarized them ("you can process, chat about, or cancel") and dropped the button

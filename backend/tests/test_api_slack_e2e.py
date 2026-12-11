@@ -211,5 +211,7 @@ def test_slack_e2e_flow(main_client, slack_client, fake_slack_calls, redis_clien
     prompt = order_chat_prompts[0]
     assert "REFUND REQUEST FACTS" in prompt
     assert f"Request #{rr1.refund_request_id}: status 'manual_{action}'" in prompt
-    assert f'"{reason}"' in prompt
-    assert rr1.decided_by and f"Decided by {rr1.decided_by}." in prompt
+    # The reviewer, the reason and the rest are on the Return Card, not repeated to the LLM (CSA-33 PR review)
+    # (the reason can still come through the long-term human_reviews memory, a separate section)
+    facts = prompt[prompt.index("REFUND REQUEST FACTS (from our system"):].split("\nThe Return Card", 1)[0]
+    assert reason not in facts and f"Decided by {rr1.decided_by}" not in facts
