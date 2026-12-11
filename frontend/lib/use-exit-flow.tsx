@@ -6,9 +6,10 @@ import { useAuth } from "./auth-context";
 import { useOrderInquiry } from "./order-inquiry-context";
 import { ExitCancelDialog } from "./exit-cancel-dialog";
 
-// Exit for the order-inquiry screens (order chat and return/refund). CSA-33: with a `pending` refund request it first
-// asks whether to cancel it. Render `exitDialog` once in the page.
-export function useExitFlow() {
+// Exit for the return/ refund screen. CSA-33: while `canCancel` (the request is in process in this thread, so the
+// cancel API knows it) and the refund request is `pending`, it first asks whether to cancel it. Render `exitDialog`
+// once in the page.
+export function useExitFlow(canCancel: boolean) {
   const { logout } = useAuth();
   const router = useRouter();
   const { refundRequest, leaveOrderThread, cancelPendingReturn } = useOrderInquiry();
@@ -28,7 +29,7 @@ export function useExitFlow() {
   };
 
   const exit = () => {
-    if (refundRequest?.status === "pending") setOpen(true);
+    if (canCancel && refundRequest?.status === "pending") setOpen(true);
     else void leave();
   };
 

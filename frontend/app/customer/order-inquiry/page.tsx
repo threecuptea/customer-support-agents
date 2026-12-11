@@ -13,11 +13,10 @@ import {
   User,
   Bot,
 } from "lucide-react";
-import { useRequireRole, Order } from "../../../lib/auth-context";
+import { useAuth, useRequireRole, Order } from "../../../lib/auth-context";
 import { useOrderInquiry } from "../../../lib/order-inquiry-context";
-import { RefundRequest, fetchRefundRequestForOrder, isProcessed, statusLabel } from "../../../lib/refund-request";
+import { RefundRequest, fetchRefundRequestForOrder, isProcessed, statusLabel, statusTone } from "../../../lib/refund-request";
 import { useRefundRequestSync } from "../../../lib/use-refund-request-sync";
-import { useExitFlow } from "../../../lib/use-exit-flow";
 
 // Backend API base URL — defaults to same-origin (single-container deploy).
 // Override with NEXT_PUBLIC_API_URL at build time for other setups.
@@ -73,7 +72,7 @@ function canExchangeOrReturn(order: Order): boolean {
 
 // The order's refund request (CSA-23), shown under the order details whether or not the customer asks about it.
 // For a request that has not been processed, the only way forward is the return screen, which resumes it
-// ("Process the request" / "I like to chat"); a processed one is read-only here.
+// ("Process the request" / "I like to chat" / "Cancel"); a processed one is read-only here.
 function RefundRequestCard({ rr, onResume, disabled }: { rr: RefundRequest; onResume: () => void; disabled: boolean }) {
   const items = rr.returned_order.items.map((i) => `${i.number_units} × ${i.product_name}`).join(", ");
   return (
@@ -83,7 +82,11 @@ function RefundRequestCard({ rr, onResume, disabled }: { rr: RefundRequest; onRe
         <tbody className="divide-y divide-gray-100">
           <tr>
             <th className="py-1 pr-3 text-left font-medium text-gray-600 whitespace-nowrap">Status</th>
-            <td className="py-1">{statusLabel(rr.status)}</td>
+            <td className="py-1">
+              <span className={`inline-block border rounded-full px-2 py-0.5 text-xs font-semibold ${statusTone(rr.status)}`}>
+                {statusLabel(rr.status)}
+              </span>
+            </td>
           </tr>
           <tr>
             <th className="py-1 pr-3 text-left font-medium text-gray-600 whitespace-nowrap">Items</th>
@@ -136,6 +139,7 @@ function RefundRequestCard({ rr, onResume, disabled }: { rr: RefundRequest; onRe
 
 export default function OrderInquiryPage() {
   const { session, isLoading } = useRequireRole("customer");
+  const { logout } = useAuth();
   const router = useRouter();
   const {
     threadId,
@@ -157,9 +161,6 @@ export default function OrderInquiryPage() {
   const [conversation, setConversation] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // CSA-33: Exit asks to cancel a pending refund request first.
-  const { exit, exitDialog } = useExitFlow();
 
   // The opening reply is a static script seeded when the order was selected. If a refund request was created
   // afterwards (on the return screen), coming back would still show "Is everything O.K.?". Re-ask /order/init on the
@@ -208,6 +209,14 @@ export default function OrderInquiryPage() {
   const orders = sortOrdersDescending(customer.latest_orders);
   const canChangeOrder = orders.length > 1;
   const greetingName = `${customer.title} ${customer.last_name}`;
+
+  // A pending refund request is canceled on the return screen (Resume, then Cancel), not here: on the order screen
+  // "Cancel" could read as canceling the order (CSA-33).
+  const exit = async () => {
+    await leaveOrderThread();
+    logout();
+    router.push("/");
+  };
 
   const goToGeneralInquiry = async () => {
     await leaveOrderThread();
@@ -598,7 +607,6 @@ export default function OrderInquiryPage() {
           </>
         )}
       </div>
-      {exitDialog}
     </main>
   );
 }

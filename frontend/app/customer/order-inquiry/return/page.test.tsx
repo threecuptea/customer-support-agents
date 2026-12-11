@@ -599,6 +599,46 @@ describe("ExchangeReturnPage", () => {
         expect(String(fetchMock.mock.calls[1][0])).toContain("/support/return_refund/cancel");
         expect(String(fetchMock.mock.calls[2][0])).toContain("/support/exit");
       });
+
+      it("Exit, 'No' exits and keeps the request", async () => {
+        const fetchMock = await resumePending();
+        fetchMock.mockResolvedValue(jsonResponse(null));
+        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
+        await userEvent.click(await screen.findByRole("button", { name: /no, keep it and exit/i }));
+
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
+        expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/return_refund/cancel"))).toBe(false);
+      });
+
+      it("Exit, a failed cancel shows the error and re-reads the request; 'Stay' closes the dialog", async () => {
+        const fetchMock = await resumePending();
+        fetchMock.mockResolvedValueOnce(jsonResponse({ detail: "Only a pending request can be canceled." }, false));
+        fetchMock.mockResolvedValueOnce(jsonResponse(pendingRequest(7, { status: "manual_approve", decided_by: "alice" })));
+        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
+        await userEvent.click(await screen.findByRole("button", { name: /yes, cancel it and exit/i }));
+
+        expect(await screen.findByText("Only a pending request can be canceled.")).toBeInTheDocument();
+        expect(String(fetchMock.mock.calls[2][0])).toContain("/support/return_refund/7");
+        expect(push).not.toHaveBeenCalledWith("/");
+        await userEvent.click(screen.getByRole("button", { name: /^stay$/i }));
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      it("Exit before the request is in process (resuming failed) exits without asking", async () => {
+        const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "resume failed" }, false));
+        fetchMock.mockResolvedValue(jsonResponse(null));
+        vi.stubGlobal("fetch", fetchMock);
+        renderWithOrderInquiry(<ExchangeReturnPage />, {
+          seedSession: sessionWith(deliveredOrder),
+          seedOrderInquiry: { threadId: "t1", targetOrder: deliveredOrder, refundRequest: pendingRequest(7) as never },
+        });
+        expect(await screen.findByText("resume failed")).toBeInTheDocument();
+        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
+
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/return_refund/cancel"))).toBe(false);
+      });
     });
 
     it("does not show the itemized table while a pending request is being resumed", async () => {

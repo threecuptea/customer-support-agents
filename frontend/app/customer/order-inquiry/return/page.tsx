@@ -18,7 +18,7 @@ import { useRequireRole, Order } from "../../../../lib/auth-context";
 import { useOrderInquiry } from "../../../../lib/order-inquiry-context";
 import { EXCHANGE_RETURN_REASONS } from "../../../../lib/exchange-return-reasons";
 import { RETURN_POLICY } from "../../../../lib/return-policy";
-import { RefundRequest, isProcessed } from "../../../../lib/refund-request";
+import { RefundRequest, isProcessed, statusTone } from "../../../../lib/refund-request";
 import { useRefundRequestSync } from "../../../../lib/use-refund-request-sync";
 import { useExitFlow } from "../../../../lib/use-exit-flow";
 
@@ -156,8 +156,8 @@ export default function ExchangeReturnPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // CSA-33: Exit asks to cancel a pending refund request first.
-  const { exit, exitDialog } = useExitFlow();
+  // CSA-33: once the request is in process here (its initial decision is shown), Exit asks to cancel it first.
+  const { exit, exitDialog } = useExitFlow(!!initialDecision);
 
   // The agent keeps ONE refund request per order. If this order already has a `pending` one (the customer left
   // before pressing "Process the request", or logged out and back in), resume it: /init adopts the pending
@@ -654,7 +654,11 @@ export default function ExchangeReturnPage() {
                         <th className="py-1 pr-3 text-left font-medium text-gray-600 whitespace-nowrap">
                           Status
                         </th>
-                        <td className="py-1">{refundRequest.status}</td>
+                        <td className="py-1">
+                          <span className={`inline-block border rounded-full px-2 py-0.5 text-xs font-semibold ${statusTone(refundRequest.status)}`}>
+                            {refundRequest.status}
+                          </span>
+                        </td>
                       </tr>
                       {processed && (
                         <>

@@ -344,14 +344,6 @@ async def group_memory(store: BaseStore, user_id: Any, limit: int = 5, thread_id
 
 
 
-async def find_pending_refund_request(redis_adapter, order_id: int, customer_id: int) -> RefundRequest | None:
-    """The customer's `pending` refund request of the order, if any (the agent keeps at most one per order)."""
-    for rr in await redis_adapter.retrieve_refund_requests_by_order(order_id):
-        if rr.status == "pending" and rr.customer.customer_id == customer_id:
-            return rr
-    return None
-
-
 def blank_return_refund_state() -> dict[str, Any]:
     """The return/ refund session fields of CustomerSupportState, reset: a fresh /return_refund/init starts from it and
     the cancel node (CSA-33) returns to it, so the two can never drift apart."""

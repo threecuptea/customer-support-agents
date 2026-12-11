@@ -647,6 +647,30 @@ def test_process_and_chat_return_400_when_the_refund_request_vanished_from_redis
     assert resp.status_code == 400
 
 
+def test_a_process_that_failed_does_not_hijack_the_next_chat(client, redis_client, monkeypatch):
+    """The process node raised (the request left `pending` behind our back). Its proceed_to_process flag stays in the
+    checkpoint, and REQUEST_FLAG_RESETS must keep it from routing the next /chat to the process node."""
+    thread_id, rr, _ = _start_return_refund(client)
+    adapter = client.app.state.redis_adapter
+    real_cas = adapter.update_refund_request_if_status
+
+    async def lost_race(rr_id, expected_status, updater):
+        stored = RefundRequest.model_validate_json(redis_client.get(f"rr:{rr_id}"))
+        return "status_mismatch", stored.model_copy(update={"status": "manual_approve"})
+
+    monkeypatch.setattr(adapter, "update_refund_request_if_status", lost_race)
+    resp = client.post("/api/support/return_refund/process", json={"thread_id": thread_id, "turn_off_slack_integration_for_test": True})
+    assert resp.status_code == 400 and "has already been processed" in resp.json()["detail"]
+    graph = client.app.state.support_graph
+    state = client.portal.call(graph.aget_state, {"configurable": {"thread_id": thread_id}}).values
+    assert state["proceed_to_process_return_refund"] is True  # left behind by the failed run
+
+    monkeypatch.setattr(adapter, "update_refund_request_if_status", real_cas)
+    resp = client.post("/api/support/return_refund/chat", json={"thread_id": thread_id, "user_conversation": "hello?"})
+    assert resp.status_code == 200
+    assert RefundRequest.model_validate_json(redis_client.get(f"rr:{rr.refund_request_id}")).status == "pending"
+
+
 def test_chat_response_carries_the_latest_refund_request(client, redis_client):
     """/chat returns rr_in_process like /init and /process, re-read from Redis after the graph ran, so a status
     changed behind our back (the Slack webhook) shows up on the very next chat reply."""

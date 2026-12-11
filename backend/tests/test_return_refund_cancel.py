@@ -1,5 +1,6 @@
-"""CSA-33: the customer cancels a `pending` refund request (the 'Cancel' button after the initial decision, or
-'Yes' on the Exit prompt). The record stays in Redis with status `canceled`; every API/ graph read hides it."""
+"""CSA-33: the customer cancels a `pending` refund request on the return/ refund screen (the 'Cancel' button after the
+initial decision, or 'Yes' on its Exit prompt). The record stays in Redis with status `canceled`; every API/ graph read
+hides it."""
 import pytest
 
 from main import app
@@ -80,15 +81,19 @@ def test_the_order_can_be_returned_again_after_a_cancel(client, redis_client):
     assert [r["refund_request_id"] for r in client.get(f"/api/support/return_refund/by_order/{order_id}").json()] == [new_rr.refund_request_id]
 
 
-def test_cancel_after_re_login_uses_the_pending_request_in_redis(client, redis_client):
-    """Exit without canceling, re-login: the new thread has no rr_id_in_process, but the order screen shows the
-    pending request from Redis, and the Exit prompt can cancel it."""
+def test_cancel_needs_the_request_in_process_even_after_re_login(client, redis_client):
+    """Exit without canceling, re-login: the order screen shows the pending request (from Redis) but the new thread has
+    no rr_id_in_process until 'Resume' runs /return_refund/init. Cancel is offered only on the return/ refund screen."""
     _, rr, order_id = _start_return_refund(client)
-    resp = client.post("/api/auth", json={"email_addr": "manu.raju@cnn.com"})
-    context = CustomerContext(**resp.json()[1])
+    context = CustomerContext(**client.post("/api/auth", json={"email_addr": "manu.raju@cnn.com"}).json()[1])
     new_thread = client.post("/api/support/order/init", json={"customer_context": context.model_dump(mode="json"),
                                                               "order_number_provided": order_id}).json()["thread_id"]
-    assert _state(client, new_thread).get("rr_id_in_process", 0) == 0
+    assert client.post(CANCEL, json={"thread_id": new_thread}).status_code == 400
+    assert _raw(redis_client, rr.refund_request_id).status == "pending"
+    # Resume adopts the pending request in the new thread; now it can be canceled
+    item = {"product_id": rr.returned_order.items[0].product_id, "qty": rr.returned_order.items[0].number_units}
+    resp = client.post("/api/support/return_refund/init", json={"thread_id": new_thread, "items": [item]})
+    assert resp.json()["rr_in_process"]["refund_request_id"] == rr.refund_request_id
     assert client.post(CANCEL, json={"thread_id": new_thread}).status_code == 200
     assert _raw(redis_client, rr.refund_request_id).status == "canceled"
 
@@ -115,8 +120,8 @@ def test_another_customer_cannot_cancel(client, redis_client):
 
 
 def test_a_cancel_that_lost_the_race_does_not_hijack_the_next_request(client, redis_client, monkeypatch):
-    """The request left `pending` between the service guard and the node's compare-and-set. The cancel answers 400,
-    and the cancel flag it left in the checkpoint must not route the next /chat to the cancel node."""
+    """The request left `pending` (a Slack decision, a concurrent /process) before the node's compare-and-set. The
+    cancel answers 400, and the cancel flag it left in the checkpoint must not route the next /chat to the cancel node."""
     thread_id, rr, _ = _start_return_refund(client)
     adapter = client.app.state.redis_adapter
     real_cas = adapter.update_refund_request_if_status
@@ -134,26 +139,6 @@ def test_a_cancel_that_lost_the_race_does_not_hijack_the_next_request(client, re
     assert resp.status_code == 200
     assert resp.json()["response"] != RETURN_REFUND_CANCELED_MESSAGE
     assert _raw(redis_client, rr.refund_request_id).status == "pending"
-
-
-def test_a_failed_cancel_after_re_login_leaves_no_half_session(client, redis_client, monkeypatch):
-    """The failed cancel's input put an id in a thread that never had a decision: /process and /chat still answer 400."""
-    _, rr, order_id = _start_return_refund(client)
-    context = CustomerContext(**client.post("/api/auth", json={"email_addr": "manu.raju@cnn.com"}).json()[1])
-    new_thread = client.post("/api/support/order/init", json={"customer_context": context.model_dump(mode="json"),
-                                                              "order_number_provided": order_id}).json()["thread_id"]
-    adapter = client.app.state.redis_adapter
-
-    async def lost_race(rr_id, expected_status, updater):
-        return "status_mismatch", _raw(redis_client, rr_id)
-
-    monkeypatch.setattr(adapter, "update_refund_request_if_status", lost_race)
-    assert client.post(CANCEL, json={"thread_id": new_thread}).status_code == 400
-    assert _state(client, new_thread)["rr_id_in_process"] == rr.refund_request_id
-    assert client.post("/api/support/return_refund/process",
-                       json={"thread_id": new_thread, "turn_off_slack_integration_for_test": True}).status_code == 400
-    assert client.post("/api/support/return_refund/chat",
-                       json={"thread_id": new_thread, "user_conversation": "hello?"}).status_code == 400
 
 
 @pytest.mark.parametrize("flags", [

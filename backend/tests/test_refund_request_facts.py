@@ -32,14 +32,15 @@ def test_pending_reminds_the_customer_to_close_the_request():
     text = render_refund_request_facts([_request("pending")])
     assert "Request #7" in text and "'pending'" in text
     assert "NOT processed" in text and "Process the request" in text and "I like to chat" in text
-    assert "press 'Cancel' to cancel the return request" in text  # CSA-33
+    assert "'Resume return request'" in text and "'Cancel' to cancel the return request" in text  # CSA-33
+    assert "keep the answer short" in text
     assert "do NOT tell the customer to press 'Like to Exchange or Return for Refund'" in text
 
 
 def test_each_status_has_its_own_fact():
     texts = {s: render_refund_request_facts([_request(s)]) for s in (
         "wait_for_manual_review", "auto_approve", "auto_reject", "manual_approve", "manual_reject", "manual_flag")}
-    assert "human reviewer" in texts["wait_for_manual_review"] and "30 minutes" in texts["wait_for_manual_review"]
+    assert "under human review" in texts["wait_for_manual_review"]
     assert "APPROVED" in texts["manual_approve"] and "REJECTED" in texts["manual_reject"]
     assert len(set(texts.values())) == len(texts)
 

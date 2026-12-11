@@ -20,7 +20,7 @@ from shared.memory import save_user_memory
 from shared.text_safety import human_reviews_prompt_block
 from workflows.customer_support_utils import find_closest_faq, retrieve_target_order, faq_dict, RETURN_POLICY, \
     get_initial_return_refund_decision, threshold_amount_auto_approve, threshold_days_auto_approve, _get_initial_return_refund_decision, \
-    blank_return_refund_state, find_pending_refund_request
+    blank_return_refund_state
 
 
 load_dotenv(override=True)
@@ -31,6 +31,8 @@ SUMMARIZE_MESSAGE_THRESHOLD = 6
 FAQ_MATCH_THRESHOLD = 0.80
 ESCALATE_MESSAGE = "I will escalate your inquiry/ request to a human agent and somebody will contact you within 3 business days."
 SYSTEM_ERROR_MESSAGE = "System error!! We cannot find your order, please try it later"
+ONE_REFUND_REQUEST_PER_ORDER = ("This order already has a return/ refund request. For any further return of this order, "
+    "please contact a customer-support representative.")
 ESCALATE_REASON_FAQ = "Unable to find a satifactory answer to the customer's question"
 
 PREFIX_ANSWER_QUESTION = "I don't have an answer to your question."
@@ -527,15 +529,19 @@ class CustomerSupportAgent:
         customer_context: CustomerContext = state["customer_context"]
         customer: Customer = Customer(
             customer_id=customer_context.customer_id, title=customer_context.title, first_name=customer_context.first_name, last_name=customer_context.last_name, email=customer_context.email)
+        # One CSA refund request per order (all of an order's requests are its customer's; canceled ones are hidden).
+        # Once it has left `pending` the agent creates no other: a further return (e.g. the other items of the order)
+        # goes to a human CSR. A `pending` one (Resume, a double click, an earlier thread before re-login) is adopted
+        # instead of inserting another.
+        order_requests = await self.redis_adapter.retrieve_refund_requests_by_order(target_order.order_id)
+        if any(rr.status != "pending" for rr in order_requests):
+            raise ValueError(ONE_REFUND_REQUEST_PER_ORDER)
         refund_request, initial_decision = get_initial_return_refund_decision(order_to_return, target_order, customer)
         messages = []
-        
-        # One CSA refund request per order: if this order already has a `pending` one (Cancel, a double click, an
-        # earlier thread before re-login), adopt it instead of inserting another. The service layer has already
-        # rejected the case where a processed request exists.
+
         existing_pending = None
         if refund_request:
-            existing_pending = await find_pending_refund_request(self.redis_adapter, target_order.order_id, customer.customer_id)
+            existing_pending = next(iter(order_requests), None)
             if existing_pending:
                 refund_request = existing_pending
                 # The stored decision is what the customer was told; old records without it are recomputed.
@@ -641,7 +647,7 @@ class CustomerSupportAgent:
         call (or a Slack decision that somehow got there first) can never overwrite a request that has left `pending`."""
         outcome, current = await self.redis_adapter.update_refund_request_if_status(rr_id, "pending", updater)
         if outcome == "not_found":
-            # Redis is a cache; the service layer answers 400 first, this protects direct graph callers.
+            # Redis is a cache the sqlite checkpoint outlives (flushed/ restarted); the service answers 400.
             raise ValueError(f"Refund request {rr_id} not found in Redis")
         if outcome == "status_mismatch":
             raise ValueError(f"Refund request {rr_id} {refused} (status: {current.status})")
@@ -676,13 +682,8 @@ class CustomerSupportAgent:
         rr_id_in_process = state["rr_id_in_process"]
         refund_request = await self.redis_adapter.retrieve_refund_request(rr_id_in_process)
         if refund_request is None:
-            logger.error("return_refund_chat_node: refund request %s not found in Redis", rr_id_in_process)
-            message = ChatMessage(content=SYSTEM_ERROR_MESSAGE, role=ROLE_AGENT, additional_kwargs={"source": SOURCE_RETURN_REFUND_CHAT})
-            return {
-                "messages": [message],
-                "response": SYSTEM_ERROR_MESSAGE,
-                "request_human_review_return_refund": state.get("request_human_review_return_refund", False),
-            }
+            # Redis is a cache the sqlite checkpoint outlives (flushed/ restarted); the service answers 400.
+            raise ValueError(f"Refund request {rr_id_in_process} not found in Redis")
         decision = state["initial_return_refund_decision"]
         processed = bool(state.get("rr_being_processed"))
         review_requested = bool(state.get("request_human_review_return_refund"))

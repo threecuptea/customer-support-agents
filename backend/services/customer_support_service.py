@@ -10,8 +10,7 @@ from models.customer_support_model import ExchangeOrReturnOutput, GeneralSupport
 from services.ownership import check_context_owner, check_thread_owner, owns_refund_request, session_email
 import uuid
 import logging
-from workflows.customer_support_utils import check_if_order_to_return_in_valid_state, group_memory, blank_return_refund_state, \
-    find_pending_refund_request
+from workflows.customer_support_utils import check_if_order_to_return_in_valid_state, group_memory, blank_return_refund_state
 from langfuse.langchain import CallbackHandler
 
 
@@ -26,7 +25,8 @@ LANGFUSE_CSA_TRACE_NAME = "CS-Agents"
 SUMMARIZE_INVOKES = frozenset({"summarize_on_exit", "summarize_due"})
 # Flags a request flow's input always resets, so one left in the checkpoint never routes the run (a flag is in the
 # checkpoint as soon as a run starts, even when its node then fails). The flow's own input wins.
-REQUEST_FLAG_RESETS = {"summarize_due": False, "summarize_on_exit": False, "proceed_to_cancel_return_refund": False}
+REQUEST_FLAG_RESETS = {"summarize_due": False, "summarize_on_exit": False,
+                       "proceed_to_process_return_refund": False, "proceed_to_cancel_return_refund": False}
 
 
 async def _ainvoke_graph(request: Request, graph_input: dict, config: dict, *, run_name: str, tags: list[str],
@@ -238,10 +238,6 @@ async def invoke_exchange_return_recommendation_workflow(exchange_return_reason:
         raise HTTPException(status_code=500, detail=f"{error_msg}: {exc}")
 
 
-ONE_REFUND_REQUEST_PER_ORDER = ("This order already has a return/ refund request. For any further return of this order, "
-    "please contact a customer-support representative.")
-
-
 async def invoke_return_refund_init_workflow(order_to_return: OrderToReturn, request: Request) -> InitialReturnRefundResponse:
     graph = request.app.state.support_graph
     thread_id = order_to_return.thread_id
@@ -252,11 +248,8 @@ async def invoke_return_refund_init_workflow(order_to_return: OrderToReturn, req
         # verify if the target order and order to return are in a valid state to start a return refund.
         target_order: Order = existing_state.values.get("target_order")
         check_if_order_to_return_in_valid_state(order_to_return, target_order)
-        # One CSA refund request per order: once it has left `pending` the agent creates no other. A further
-        # return (e.g. the other items of the order) goes to a human CSR. A `pending` one is adopted by the init node.
-        existing_requests = await request.app.state.redis_adapter.retrieve_refund_requests_by_order(target_order.order_id)
-        if any(rr.status != "pending" and owns_refund_request(request, rr) for rr in existing_requests):
-            raise ValueError(ONE_REFUND_REQUEST_PER_ORDER)
+        # One CSA refund request per order: initial_return_refund_decision_node raises ValueError (400) if the order's
+        # request has left `pending`, and adopts a `pending` one.
         initial_state = {
             "messages": [HumanMessage(content= f"Initialize return refund: {target_order.order_id}")],
             "support_category": "return_refund",
@@ -286,21 +279,6 @@ async def invoke_return_refund_init_workflow(order_to_return: OrderToReturn, req
         logger.exception(error_msg)
         raise HTTPException(status_code=500, detail=f"{error_msg}: {exc}")
 
-async def _require_refund_request_in_redis(request: Request, rr_id_in_process: int) -> None:
-    """The LangGraph checkpoint (sqlite) outlives Redis (a cache that can be flushed/restarted). If the refund
-    request that the thread points to is gone, answer a clean 400 instead of letting a node crash with a 500."""
-    try:
-        rr = await request.app.state.redis_adapter.retrieve_refund_request(rr_id_in_process)
-    except Exception as exc:
-        logger.exception("Error retrieving refund request %s", rr_id_in_process)
-        raise HTTPException(status_code=500, detail=f"Error retrieving refund request: {exc}")
-    if rr is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Return/ refund request not found or expired. Please Exit and re-login.",
-        )
-
-
 async def invoke_return_refund_process_workflow(request_to_process: ReturnRefundProcessRequest, request: Request) -> ReturnRefundProcessResponse:
     graph = request.app.state.support_graph
     thread_id = request_to_process.thread_id
@@ -308,13 +286,11 @@ async def invoke_return_refund_process_workflow(request_to_process: ReturnRefund
     config = {"configurable": {"thread_id": thread_id}}
     existing_state = await graph.aget_state(config)
     rr_id_in_process = existing_state.values.get("rr_id_in_process")
-    # Both: the input of a cancel that failed in a fresh thread leaves an id but no decision (CSA-33).
-    if not rr_id_in_process or not existing_state.values.get("initial_return_refund_decision"):
+    if not rr_id_in_process:
         raise HTTPException(
             status_code=400,
             detail="Return/ refund session not found or expired. Please Exit and re-login.",
         )
-    await _require_refund_request_in_redis(request, rr_id_in_process)
     if existing_state.values.get("rr_being_processed"):
         raise HTTPException(
             status_code=400,
@@ -346,7 +322,8 @@ async def invoke_return_refund_process_workflow(request_to_process: ReturnRefund
     except Exception as exc:
         error_msg = f"Error process a return refund request for the order: {existing_state.values.get('order_number_provided')}"
         logger.exception(error_msg)
-        raise HTTPException(status_code=500, detail=f"{error_msg}: {exc}")
+        # ValueError: the node found the request gone from Redis or no longer `pending`.
+        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
 
 async def invoke_return_refund_chat_workflow(support: GenericChatInput, request: Request) -> ReturnRefundChatResponse:
     graph = request.app.state.support_graph
@@ -355,13 +332,11 @@ async def invoke_return_refund_chat_workflow(support: GenericChatInput, request:
     config = {"configurable": {"thread_id": thread_id}}
     existing_state = await graph.aget_state(config)
     rr_id_in_process = existing_state.values.get("rr_id_in_process")
-    # Both: the input of a cancel that failed in a fresh thread leaves an id but no decision (CSA-33).
-    if not rr_id_in_process or not existing_state.values.get("initial_return_refund_decision"):
+    if not rr_id_in_process:
         raise HTTPException(
             status_code=400,
             detail="Return/ refund session not found or expired. Please Exit and re-login.",
         )
-    await _require_refund_request_in_redis(request, rr_id_in_process)
     try:
         message = HumanMessage(content= support.user_conversation)
         initial_state = {
@@ -384,30 +359,8 @@ async def invoke_return_refund_chat_workflow(support: GenericChatInput, request:
     except Exception as exc:
         error_msg = f"Error chat about a return refund request for thread: {thread_id}"
         logger.exception(error_msg)
-        raise HTTPException(status_code=500, detail=f"{error_msg}: {exc}")
-
-async def _resolve_pending_refund_request(request: Request, state_values: dict) -> RefundRequest:
-    """CSA-33: the refund request a cancel applies to, from Redis (the source of truth): the thread's `rr_id_in_process`,
-    or after a re-login (a new thread, no id yet) the customer's `pending` request of the thread's order."""
-    redis_adapter = request.app.state.redis_adapter
-    rr_id = state_values.get("rr_id_in_process")
-    target_order = state_values.get("target_order")
-    customer_context = state_values.get("customer_context")
-    try:
-        if rr_id:
-            rr = await redis_adapter.retrieve_refund_request(rr_id)
-        elif target_order and customer_context:
-            rr = await find_pending_refund_request(redis_adapter, target_order.order_id, customer_context.customer_id)
-        else:
-            rr = None
-    except Exception as exc:
-        logger.exception("Error retrieving the refund request to cancel")
-        raise HTTPException(status_code=500, detail=f"Error retrieving refund request: {exc}")
-    if rr is None or not owns_refund_request(request, rr):
-        raise HTTPException(status_code=400, detail="Return/ refund request not found or expired. Please Exit and re-login.")
-    if rr.status != "pending":
-        raise HTTPException(status_code=400, detail="Only a return/ refund request that has not been processed can be canceled.")
-    return rr
+        # ValueError: the node found the request gone from Redis.
+        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
 
 async def invoke_return_refund_cancel_workflow(cancel: ReturnRefundCancelRequest, request: Request) -> GenericResponse:
     graph = request.app.state.support_graph
@@ -415,15 +368,18 @@ async def invoke_return_refund_cancel_workflow(cancel: ReturnRefundCancelRequest
     await check_thread_owner(graph, thread_id, request)
     config = {"configurable": {"thread_id": thread_id}}
     existing_state = await graph.aget_state(config)
-    # Guards answer 400 before the try: an HTTPException inside it would turn into a 500.
-    rr = await _resolve_pending_refund_request(request, existing_state.values)
-    error_msg = f"Error cancel the return refund request #{rr.refund_request_id}"
+    rr_id_in_process = existing_state.values.get("rr_id_in_process")
+    # State-only guards, answered 400 before the try (an HTTPException inside it would turn into a 500). Redis is read
+    # once, by the node's compare-and-set on `pending`.
+    if not rr_id_in_process:
+        raise HTTPException(status_code=400, detail="Return/ refund session not found or expired. Please Exit and re-login.")
+    if existing_state.values.get("rr_being_processed"):
+        raise HTTPException(status_code=400, detail="Only a return/ refund request that has not been processed can be canceled.")
+    error_msg = f"Error cancel the return refund request #{rr_id_in_process}"
     try:
         initial_state = {
-            "messages": [HumanMessage(content=f"Please cancel my return refund request #{rr.refund_request_id}")],
-            # Explicit: after a re-login the thread is an order inquiry, not a return/ refund session yet.
+            "messages": [HumanMessage(content=f"Please cancel my return refund request #{rr_id_in_process}")],
             "support_category": "return_refund",
-            "rr_id_in_process": rr.refund_request_id,
             "proceed_to_cancel_return_refund": True,
         }
         customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="return_refund",
@@ -431,7 +387,7 @@ async def invoke_return_refund_cancel_workflow(cancel: ReturnRefundCancelRequest
         return GenericResponse(thread_id=thread_id, response=customer_support_state["response"])
     except Exception as exc:
         logger.exception(error_msg)
-        # ValueError: the compare-and-set lost a race, the request left `pending` after the guard.
+        # ValueError: the request is gone from Redis, or it left `pending` (a Slack decision, a concurrent /process).
         raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
 
 async def retrieve_refund_request(refund_request_id: int, request: Request) -> RefundRequest | None:

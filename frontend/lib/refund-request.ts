@@ -71,6 +71,22 @@ export function statusLabel(status: string): string {
   }
 }
 
+// Badge colours by what the status asks of the customer (CSA-33): red needs their action now (pending), orange is
+// worth watching (with a human reviewer), green/ dark is final.
+export function statusTone(status: string): string {
+  switch (status) {
+    case "pending":
+      return "bg-red-50 text-red-700 border-red-300";
+    case WAITING_FOR_REVIEW:
+      return "bg-orange-50 text-orange-700 border-orange-300";
+    case "auto_approve":
+    case "manual_approve":
+      return "bg-emerald-50 text-emerald-700 border-emerald-300";
+    default:
+      return "bg-gray-100 text-gray-900 border-gray-300";
+  }
+}
+
 // GET /return_refund/{id}. Returns the request, null when the backend says it is missing or not ours,
 // or undefined when the call failed — callers keep their last known state in both of the latter cases.
 export async function fetchRefundRequest(refundRequestId: number): Promise<RefundRequest | null | undefined> {

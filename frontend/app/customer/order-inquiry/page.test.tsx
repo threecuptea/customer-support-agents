@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithOrderInquiry, jsonResponse } from "../../../lib/test-utils";
 import { Order } from "../../../lib/auth-context";
@@ -521,65 +521,25 @@ describe("OrderInquiryPage", () => {
       });
     });
 
-    describe("Exit with a pending request (CSA-33)", () => {
-      const urls = (m: ReturnType<typeof vi.fn>) => m.mock.calls.map((c) => String(c[0]));
+    it("Exit with a pending request exits without asking: it is canceled on the return screen (CSA-33)", async () => {
+      const fetchMock = await openDeliveredOrder([refundRequest()]);
+      fetchMock.mockResolvedValue(jsonResponse(null)); // /support/exit, /auth/logout
+      await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
 
-      it("asks first; 'Yes' cancels the request, then exits", async () => {
-        const fetchMock = await openDeliveredOrder([refundRequest()]);
-        fetchMock.mockResolvedValueOnce(jsonResponse({ thread_id: "t1", response: "canceled" })); // /return_refund/cancel
-        fetchMock.mockResolvedValue(jsonResponse(null)); // /support/exit, /auth/logout
-        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/return_refund/cancel"))).toBe(false);
+    });
 
-        expect(await screen.findByRole("dialog")).toHaveTextContent(/cancel your pending return request/i);
-        await userEvent.click(screen.getByRole("button", { name: /yes, cancel it and exit/i }));
-
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
-        const calls = urls(fetchMock);
-        expect(calls[1]).toContain("/support/return_refund/cancel");
-        expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ thread_id: "t1" });
-        expect(calls[2]).toContain("/support/exit");
-      });
-
-      it("'No' exits and keeps the request", async () => {
-        const fetchMock = await openDeliveredOrder([refundRequest()]);
-        fetchMock.mockResolvedValue(jsonResponse(null));
-        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
-        await userEvent.click(await screen.findByRole("button", { name: /no, keep it and exit/i }));
-
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
-        expect(urls(fetchMock).some((u) => u.includes("/return_refund/cancel"))).toBe(false);
-      });
-
-      it("a failed cancel keeps the customer on the page with the error; 'Stay' closes the dialog", async () => {
-        const fetchMock = await openDeliveredOrder([refundRequest()]);
-        fetchMock.mockResolvedValueOnce(jsonResponse({ detail: "Only a pending request can be canceled." }, false));
-        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
-        await userEvent.click(await screen.findByRole("button", { name: /yes, cancel it and exit/i }));
-
-        expect(await screen.findByText("Only a pending request can be canceled.")).toBeInTheDocument();
-        expect(push).not.toHaveBeenCalledWith("/");
-        await userEvent.click(screen.getByRole("button", { name: /^stay$/i }));
-        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      });
-
-      it("re-reads the request when the cancel fails, so a request decided meanwhile shows its new status", async () => {
-        const fetchMock = await openDeliveredOrder([refundRequest()]);
-        fetchMock.mockResolvedValueOnce(jsonResponse({ detail: "Only a pending request can be canceled." }, false));
-        fetchMock.mockResolvedValueOnce(jsonResponse(refundRequest({ status: "manual_approve", decided_by: "alice" })));
-        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
-        await userEvent.click(await screen.findByRole("button", { name: /yes, cancel it and exit/i }));
-
-        expect(await screen.findByTestId("refund-request-card")).toHaveTextContent("Approved after human review");
-        expect(String(fetchMock.mock.calls[2][0])).toContain("/support/return_refund/7");
-      });
-
-      it("exits directly when the request is already decided", async () => {
-        const fetchMock = await openDeliveredOrder([refundRequest({ status: "auto_approve", decided_by: "Agent" })]);
-        fetchMock.mockResolvedValue(jsonResponse(null));
-        await userEvent.click(screen.getAllByRole("button", { name: /^exit$/i })[0]);
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
-        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      });
+    it.each([
+      ["pending", "Not processed yet", "bg-red-50"],
+      ["wait_for_manual_review", "Waiting for a human review", "bg-orange-50"],
+      ["manual_approve", "Approved after human review", "bg-emerald-50"],
+      ["auto_reject", "Rejected", "bg-gray-100"],
+    ])("colours the %s status badge by what it asks of the customer", async (status, label, tone) => {
+      await openDeliveredOrder([refundRequest({ status, decided_by: status === "pending" ? null : "Agent" })]);
+      const card = await screen.findByTestId("refund-request-card");
+      expect(within(card).getByText(label)).toHaveClass(tone);
     });
 
     it("shows no card and keeps the exchange/return button when the order has no request", async () => {
