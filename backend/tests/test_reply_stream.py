@@ -4,14 +4,14 @@ import json
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, ChatMessage
 
-from models.customer_support_model import ESCALATE_REASON, OrderStructuredOutput
+from models.customer_support_model import ESCALATE_REASON, OrderStructuredOutput, ReturnRefundStructuredOutput
 from shared.helper import sse_event
 from workflows.customer_support import CustomerSupportAgent
-from workflows.reply_stream import (ORDER_CHAT_STREAM, RESPONSE_FIELD, ChatStreamSpec, PartialJsonReader,
+from workflows.reply_stream import (ORDER_CHAT_STREAM, RESPONSE_FIELD, RETURN_REFUND_CHAT_STREAM, ChatStreamSpec, PartialJsonReader,
                                     ResponseStreamer, chunk_text)
 
 # The structured output of each streamed node: its skip_if field must come before `response`.
-SPEC_MODELS = {ORDER_CHAT_STREAM: OrderStructuredOutput}
+SPEC_MODELS = {ORDER_CHAT_STREAM: OrderStructuredOutput, RETURN_REFUND_CHAT_STREAM: ReturnRefundStructuredOutput}
 
 TRICKY = 'Line 1\nsays "hi" \\ back/slash\t tab, café, 😀 emoji, é'
 

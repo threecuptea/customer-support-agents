@@ -1,6 +1,6 @@
 # CSA-28: Stream chat-node replies to the UI (phase A: order chat)
 
-- **Status**: current (phase A). Phase B (return/refund chat) follows on a child branch.
+- **Status**: current. Phase A: the order chat. Phase B (child branch `csa-28-return-refund-stream`): the return/refund chat.
 - **Jira**: CSA-28 (scope, risks and Sonya's notes are in the ticket).
 
 ## Why
@@ -38,6 +38,15 @@ The wait in a chat turn is OpenAI's own response time (CSA-27), so the total tim
   - A 400 (expired session) is handled as before.
 - **Dev proxy**: `next.config.ts` sets `compress: false` in dev only. Production has no Next server.
 - **Warning filter** (`workflows/llm.py`): a streamed structured call makes Pydantic warn `PydanticSerializationUnexpectedValue(Expected none ... field_name='parsed')` on every call. It is harmless, and only that message is ignored.
+
+## Phase B: the return/refund chat
+
+- `POST /api/support/return_refund/chat/stream`; `final` is the `/return_refund/chat` JSON (`ReturnRefundChatResponse`, with `rr_in_process` re-read from Redis after the graph).
+- `RETURN_REFUND_CHAT_STREAM = ChatStreamSpec("return_refund_chat_node")`: no `skip_if`, because the node never rewrites `response` (only the review flag can be vetoed, and the flag arrives in `final`). `ReturnRefundStructuredOutput` keeps `response` first, so no LLM harness change.
+- `_prepare_return_refund_chat` (checks + graph input) and `_return_refund_chat_response` (the Redis re-read) are shared by the invoke and stream functions, as in phase A.
+- `_stream_chat_turn(..., value_error_status=400)`: a `ValueError` from the node (the request is gone from Redis) is an `error` event with `status: 400`, the code `/return_refund/chat` answers; the UI handles it as a 400 instead of falling back.
+- UI: the return page uses `streamChat` like the order page. The human-review notes box appears with `final`, not during the deltas.
+- Chrome via the dev proxy (gpt-4.1-mini, one turn): first text 0.80 s, full reply 1.92 s, 64 DOM updates. The reply is longer than the order chat's, so streaming saves more here.
 
 ## Rejected options
 - **`stream_mode=["custom", ...]` with `get_stream_writer()` in the node** (suggested in the ticket). The node would have to stream its LLM call itself (`astream` instead of `ainvoke`). That changes the harness, `UsageRecorder` and every test fake, and the node would carry transport code. The messages mode gives the same tokens with no node change.

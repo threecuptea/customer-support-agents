@@ -35,6 +35,9 @@ class ChatStreamSpec:
 # is known to be false. The code veto (escalation_allowed) only turns true into false, so it never makes a streamed
 # reply wrong; a vetoed turn just shows its reply at `final`.
 ORDER_CHAT_STREAM = ChatStreamSpec("order_continue_chat_node", skip_if="escalate")
+# The return/ refund chat's `response` is never rewritten (only its review flag can be vetoed, and the flag arrives in
+# `final`), so it always streams and its schema keeps `response` first.
+RETURN_REFUND_CHAT_STREAM = ChatStreamSpec("return_refund_chat_node")
 
 
 def chunk_text(spec: ChatStreamSpec, message: BaseMessage, metadata: dict) -> str:

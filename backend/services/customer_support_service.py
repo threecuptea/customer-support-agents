@@ -19,7 +19,8 @@ import logging
 from workflows.customer_support_utils import check_if_order_to_return_in_valid_state, group_memory, blank_return_refund_state
 from langfuse.langchain import CallbackHandler
 from shared.helper import sse_wrapper
-from workflows.reply_stream import ORDER_CHAT_STREAM, ChatStreamSpec, ResponseStreamer, chunk_text
+from workflows.reply_stream import ORDER_CHAT_STREAM, RETURN_REFUND_CHAT_STREAM, ChatStreamSpec, ResponseStreamer, \
+    chunk_text
 
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -120,10 +121,12 @@ async def _locked_astream(app, graph_input: dict, config: dict, *, run_name: str
 
 
 def _stream_chat_turn(request: Request, graph_input: dict, config: dict, *, spec: ChatStreamSpec, run: dict,
-                      build_final: Callable[[dict], Awaitable[BaseModel]], error_msg: str) -> StreamingResponse:
+                      build_final: Callable[[dict], Awaitable[BaseModel]], error_msg: str,
+                      value_error_status: int = 500) -> StreamingResponse:
     """CSA-28: the streaming twin of a chat endpoint, as Server-Sent Events:
     `delta` {text} while the LLM writes the reply (per `spec`), then `final` (the endpoint's non-streaming response,
-    built by `build_final` from the final state) or `error` {detail, status}.
+    built by `build_final` from the final state) or `error` {detail, status}. `status` is what the non-streaming
+    endpoint would answer: `value_error_status` for a ValueError (a node's Redis check), else 500.
     The graph runs in its own task (kept and drained by app.state.summaries) that completes even if the client goes
     away, so the checkpoint never holds a question without its answer. Call it only after the endpoint's pre-checks:
     those must stay HTTP errors, and once the stream has started the status is 200."""
@@ -140,7 +143,8 @@ def _stream_chat_turn(request: Request, graph_input: dict, config: dict, *, spec
             queue.put_nowait(("final", (await build_final(state)).model_dump(mode="json")))
         except Exception as exc:
             logger.exception(error_msg)
-            queue.put_nowait(("error", {"detail": f"{error_msg}: {exc}", "status": 500}))
+            status = value_error_status if isinstance(exc, ValueError) else 500
+            queue.put_nowait(("error", {"detail": f"{error_msg}: {exc}", "status": status}))
         finally:
             queue.put_nowait(None)
 
@@ -422,7 +426,49 @@ async def invoke_return_refund_process_workflow(request_to_process: ReturnRefund
         # ValueError: the node found the request gone from Redis or no longer `pending`.
         raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
 
+RETURN_REFUND_CHAT_RUN = dict(run_name="return_refund", tags=["return_refund", "chat"], invoke_from="return_refund_chat")
+
+
+def _return_refund_chat_error(thread_id: str) -> str:
+    return f"Error chat about a return refund request for thread: {thread_id}"
+
+
 async def invoke_return_refund_chat_workflow(support: GenericChatInput, request: Request) -> ReturnRefundChatResponse:
+    config, initial_state, rr_id_in_process = await _prepare_return_refund_chat(support, request)
+    try:
+        customer_support_state = await _ainvoke_graph(request, initial_state, config, **RETURN_REFUND_CHAT_RUN)
+        return await _return_refund_chat_response(request, support.thread_id, rr_id_in_process, customer_support_state)
+    except Exception as exc:
+        error_msg = _return_refund_chat_error(support.thread_id)
+        logger.exception(error_msg)
+        # ValueError: the node found the request gone from Redis.
+        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
+
+
+async def stream_return_refund_chat_workflow(support: GenericChatInput, request: Request) -> StreamingResponse:
+    """CSA-28: `invoke_return_refund_chat_workflow` as Server-Sent Events; `final` is its ReturnRefundChatResponse."""
+    config, initial_state, rr_id_in_process = await _prepare_return_refund_chat(support, request)
+    return _stream_chat_turn(
+        request, initial_state, config, spec=RETURN_REFUND_CHAT_STREAM, run=RETURN_REFUND_CHAT_RUN,
+        build_final=lambda state: _return_refund_chat_response(request, support.thread_id, rr_id_in_process, state),
+        error_msg=_return_refund_chat_error(support.thread_id), value_error_status=400)
+
+
+async def _return_refund_chat_response(request: Request, thread_id: str, rr_id_in_process: int,
+                                       state: dict) -> ReturnRefundChatResponse:
+    # Re-read after the graph: a Slack decision may have changed the status, and the UI shows this copy.
+    rr_in_process = await request.app.state.redis_adapter.retrieve_refund_request(rr_id_in_process)
+    return ReturnRefundChatResponse(
+        thread_id=thread_id,
+        response=state["response"],
+        request_human_review_return_refund=state["request_human_review_return_refund"],
+        rr_in_process=rr_in_process,
+    )
+
+
+async def _prepare_return_refund_chat(support: GenericChatInput, request: Request) -> tuple[dict, dict, int]:
+    """The checks (HTTP errors) and the graph input of a return/ refund chat turn: (config, initial_state,
+    rr_id_in_process)."""
     graph = request.app.state.support_graph
     thread_id = support.thread_id
     await check_thread_owner(graph, thread_id, request)
@@ -434,30 +480,15 @@ async def invoke_return_refund_chat_workflow(support: GenericChatInput, request:
             status_code=400,
             detail="Return/ refund session not found or expired. Please Exit and re-login.",
         )
-    try:
-        message = HumanMessage(content= support.user_conversation)
-        initial_state = {
-            "messages": [message],
-            "desire_to_chat_return_refund": True,
-        }
-        memory_dict = await group_memory(store= graph.store, user_id= existing_state.values.get("customer_context").customer_id, thread_id= thread_id, include_history=False)
-        if memory_dict:
-            initial_state.update(memory_dict)
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="return_refund",
-            tags=["return_refund", "chat"], invoke_from="return_refund_chat")
-        # Re-read after the graph: a Slack decision may have changed the status, and the UI shows this copy.
-        rr_in_process = await request.app.state.redis_adapter.retrieve_refund_request(rr_id_in_process)
-        return ReturnRefundChatResponse(
-            thread_id = thread_id,
-            response = customer_support_state["response"],
-            request_human_review_return_refund = customer_support_state["request_human_review_return_refund"],
-            rr_in_process = rr_in_process,
-        )
-    except Exception as exc:
-        error_msg = f"Error chat about a return refund request for thread: {thread_id}"
-        logger.exception(error_msg)
-        # ValueError: the node found the request gone from Redis.
-        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
+    initial_state = {
+        "messages": [HumanMessage(content=support.user_conversation)],
+        "desire_to_chat_return_refund": True,
+    }
+    memory_dict = await group_memory(store=graph.store, user_id=existing_state.values.get("customer_context").customer_id,
+                                     thread_id=thread_id, include_history=False)
+    if memory_dict:
+        initial_state.update(memory_dict)
+    return config, initial_state, rr_id_in_process
 
 async def invoke_return_refund_cancel_workflow(cancel: ReturnRefundCancelRequest, request: Request) -> GenericResponse:
     graph = request.app.state.support_graph
