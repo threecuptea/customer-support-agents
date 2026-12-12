@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithOrderInquiry, jsonResponse } from "../../../lib/test-utils";
+import { renderWithOrderInquiry, jsonResponse, sseEvent, sseResponse } from "../../../lib/test-utils";
 import { Order } from "../../../lib/auth-context";
 import OrderInquiryPage from "./page";
 
@@ -77,13 +77,42 @@ function sessionWith(orders: Order[]) {
 // /order/init is followed by GET /return_refund/by_order/{id} (CSA-23: the order's refund request card). Answer that
 // one here (default: the order has no request) and leave every other call to the test's own queued mock, so
 // the existing sequence/index assertions are unaffected.
-function stubFetch(fetchMock: ReturnType<typeof vi.fn>, byOrder: unknown = []) {
+// CSA-28: the chat posts to /order/continue/stream first. By default that answers 404, so the page falls back to
+// /order/continue and the tests below keep exercising (and indexing) the non-streaming call; pass `stream` to answer
+// it with an event stream instead.
+function stubFetch(
+  fetchMock: ReturnType<typeof vi.fn>,
+  byOrder: unknown = [],
+  stream: (init?: RequestInit) => Promise<Response> = () => Promise.resolve(new Response(null, { status: 404 }))
+) {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string, init?: RequestInit) =>
-      String(url).includes("/return_refund/by_order/") ? Promise.resolve(jsonResponse(byOrder)) : fetchMock(url, init)
-    )
+    vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).includes("/return_refund/by_order/")) return Promise.resolve(jsonResponse(byOrder));
+      if (String(url).endsWith("/order/continue/stream")) return stream(init);
+      return fetchMock(url, init);
+    })
   );
+}
+
+// Selects the order (/order/init) and sends "Where is it?"; `later` answers the non-streaming calls after /order/init.
+async function openChat(
+  fetchMock: ReturnType<typeof vi.fn>,
+  stream: (init?: RequestInit) => Promise<Response>,
+  later: Response[] = []
+) {
+  fetchMock.mockResolvedValueOnce(
+    jsonResponse({ thread_id: "t1", target_order: orderNewer, response: "Your order is still in 'transit' status." })
+  );
+  later.forEach((r) => fetchMock.mockResolvedValueOnce(r));
+  stubFetch(fetchMock, [], stream);
+  renderWithOrderInquiry(<OrderInquiryPage />, { seedSession: sessionWith([orderNewer]) });
+  await screen.findByText(/order #1002/i);
+  await userEvent.click(screen.getByRole("radio"));
+  await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByText("Your order is still in 'transit' status.");
+  await userEvent.type(screen.getByPlaceholderText(/haven't received/i), "Where is it?");
+  await userEvent.click(screen.getByRole("button", { name: /send/i }));
 }
 
 beforeEach(() => {
@@ -264,6 +293,80 @@ describe("OrderInquiryPage", () => {
     await screen.findByText("Your order is still in 'transit' status.");
 
     expect(screen.queryByRole("button", { name: /exchange or return for refund/i })).not.toBeInTheDocument();
+  });
+
+  describe("streamed replies (CSA-28)", () => {
+    it("grows the reply with each delta, keeps the input disabled until final, then shows final", async () => {
+      let push!: ReadableStreamDefaultController<Uint8Array>;
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({ start: (c) => { push = c; } });
+      const fetchMock = vi.fn();
+      const stream = vi.fn(() =>
+        Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }))
+      );
+      await openChat(fetchMock, stream);
+
+      push.enqueue(encoder.encode(sseEvent("delta", { text: "It is " })));
+      expect(await screen.findByText("It is")).toBeInTheDocument();
+      expect(screen.getByText("Where is it?")).toBeInTheDocument();
+      push.enqueue(encoder.encode(sseEvent("delta", { text: "on its way" })));
+      expect(await screen.findByText("It is on its way")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/haven't received/i)).toBeDisabled();
+
+      push.enqueue(encoder.encode(sseEvent("final", { thread_id: "t1", response: "It is on its way." })));
+      push.close();
+      expect(await screen.findByText("It is on its way.")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByPlaceholderText(/haven't received/i)).not.toBeDisabled());
+      expect(JSON.parse(stream.mock.calls[0][0].body)).toEqual({ thread_id: "t1", user_conversation: "Where is it?" });
+      expect(fetchMock).toHaveBeenCalledTimes(1); // /order/init only: nothing was resent
+    });
+
+    it("shows final alone for a turn with no deltas (escalation)", async () => {
+      const fetchMock = vi.fn();
+      await openChat(fetchMock, () =>
+        Promise.resolve(sseResponse([sseEvent("final", { thread_id: "t1", response: "A human agent will contact you." })]))
+      );
+      expect(await screen.findByText("A human agent will contact you.")).toBeInTheDocument();
+      expect(screen.getByText("Where is it?")).toBeInTheDocument();
+    });
+
+    it("asks /order/continue when the stream fails before any text", async () => {
+      const fetchMock = vi.fn();
+      await openChat(
+        fetchMock,
+        () => Promise.resolve(sseResponse([sseEvent("error", { detail: "LLM down", status: 500 })])),
+        [jsonResponse({ thread_id: "t1", response: "Answered without streaming." })]
+      );
+      expect(await screen.findByText("Answered without streaming.")).toBeInTheDocument();
+      expect(fetchMock.mock.calls[1][0]).toMatch(/\/order\/continue$/);
+    });
+
+    it("keeps the partial reply and does not resend when the stream fails after text", async () => {
+      const fetchMock = vi.fn();
+      await openChat(fetchMock, () =>
+        Promise.resolve(sseResponse([sseEvent("delta", { text: "Partial" }), sseEvent("error", { detail: "x", status: 500 })]))
+      );
+      expect(await screen.findByText(/reply was interrupted/i)).toBeInTheDocument();
+      expect(screen.getByText("Partial")).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByPlaceholderText(/haven't received/i)).not.toBeDisabled();
+    });
+
+    it("keeps the question in the input when the stream breaks before any text", async () => {
+      const fetchMock = vi.fn();
+      // 200 + text/event-stream, then the connection ends with no event: not a fallback (the turn may be saved)
+      await openChat(fetchMock, () => Promise.resolve(sseResponse([])));
+      expect(await screen.findByText(/reply was interrupted/i)).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/haven't received/i)).toHaveValue("Where is it?");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("restarts from selection when the stream endpoint returns 400", async () => {
+      const fetchMock = vi.fn();
+      await openChat(fetchMock, () => Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 400 })));
+      expect(await screen.findByText(/session has expired/i)).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("restarts from selection with an error when /order/continue returns 400", async () => {

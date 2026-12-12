@@ -54,3 +54,19 @@ export function renderWithOrderInquiry(
 export function jsonResponse(body: unknown, ok = true) {
   return { ok, status: ok ? 200 : 500, json: async () => body } as Response;
 }
+
+// CSA-28: a text/event-stream Response whose body arrives in the given pieces (a piece may end mid-event).
+export function sseResponse(pieces: string[], status = 200) {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      pieces.forEach((p) => controller.enqueue(encoder.encode(p)));
+      controller.close();
+    },
+  });
+  return new Response(body, { status, headers: { "content-type": "text/event-stream" } });
+}
+
+export function sseEvent(event: string, data: unknown) {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
