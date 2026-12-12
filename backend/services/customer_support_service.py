@@ -120,6 +120,9 @@ async def _locked_astream(app, graph_input: dict, config: dict, *, run_name: str
     return state
 
 
+STREAM_TAG = "stream"
+
+
 def _stream_chat_turn(request: Request, graph_input: dict, config: dict, *, spec: ChatStreamSpec, run: dict,
                       build_final: Callable[[dict], Awaitable[BaseModel]], error_msg: str,
                       value_error_status: int = 500) -> StreamingResponse:
@@ -139,7 +142,9 @@ def _stream_chat_turn(request: Request, graph_input: dict, config: dict, *, spec
 
     async def produce() -> None:
         try:
-            state = await _ainvoke_graph(request, graph_input, config, on_message=on_message, **run)
+            # The `stream` tag tells a streamed turn from a non-streamed one in Langfuse (same trace and run names).
+            state = await _ainvoke_graph(request, graph_input, config, on_message=on_message,
+                                         **{**run, "tags": [*run["tags"], STREAM_TAG]})
             queue.put_nowait(("final", (await build_final(state)).model_dump(mode="json")))
         except Exception as exc:
             logger.exception(error_msg)

@@ -46,6 +46,7 @@ The wait in a chat turn is OpenAI's own response time (CSA-27), so the total tim
 - `_prepare_return_refund_chat` (checks + graph input) and `_return_refund_chat_response` (the Redis re-read) are shared by the invoke and stream functions, as in phase A.
 - `_stream_chat_turn(..., value_error_status=400)`: a `ValueError` from the node (the request is gone from Redis) is an `error` event with `status: 400`, the code `/return_refund/chat` answers; the UI handles it as a 400 instead of falling back.
 - UI: the return page uses `streamChat` like the order page. The human-review notes box appears with `final`, not during the deltas.
+- Langfuse: a streamed turn's traces carry an extra `stream` tag (added in `_stream_chat_turn`); the trace name, run name and `invoke_from` are the same as the non-streaming endpoint's. A streamed generation also has a time to first token (`completionStartTime`), which the Langfuse handler records only when tokens arrive one by one; non-streamed generations leave it empty.
 - Chrome via the dev proxy (gpt-4.1-mini, one turn): first text 0.80 s, full reply 1.92 s, 64 DOM updates. The reply is longer than the order chat's, so streaming saves more here.
 
 ## Rejected options

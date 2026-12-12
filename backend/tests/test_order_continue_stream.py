@@ -230,6 +230,32 @@ def test_graph_run_finishes_when_the_client_goes_away():
     assert request.app.state.summaries._locks == {}  # and released it
 
 
+def test_streamed_turn_is_tagged_stream_in_langfuse(monkeypatch):
+    tags = []
+
+    class _Propagate:
+        def __init__(self, **kwargs):
+            tags.append(kwargs["tags"])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(svc, "propagate_attributes", _Propagate)
+    monkeypatch.setattr(svc, "_background_summarize", lambda app, config, user_id: _noop())
+    request = _request(_StreamingGraph(), langfuse=object())
+
+    async def run():
+        await _collect(_stream_turn(request))
+        await request.app.state.summaries.drain()
+
+    asyncio.run(run())
+    assert tags == [["order_inquiry", "chat", svc.STREAM_TAG]]
+    assert svc.ORDER_CONTINUE_RUN["tags"] == ["order_inquiry", "chat"]  # the shared run is not changed
+
+
 def test_locked_astream_uses_the_langfuse_scope(monkeypatch):
     seen = {}
 
