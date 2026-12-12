@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from fastapi import Request, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 import os
 from langchain_core.messages import HumanMessage
 from langfuse import propagate_attributes
@@ -12,6 +18,8 @@ import uuid
 import logging
 from workflows.customer_support_utils import check_if_order_to_return_in_valid_state, group_memory, blank_return_refund_state
 from langfuse.langchain import CallbackHandler
+from shared.helper import sse_wrapper
+from workflows.reply_stream import ORDER_CHAT_STREAM, ChatStreamSpec, ResponseStreamer, chunk_text
 
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -27,42 +35,50 @@ SUMMARIZE_INVOKES = frozenset({"summarize_on_exit", "summarize_due"})
 # checkpoint as soon as a run starts, even when its node then fails). The flow's own input wins.
 REQUEST_FLAG_RESETS = {"summarize_due": False, "summarize_on_exit": False,
                        "proceed_to_process_return_refund": False, "proceed_to_cancel_return_refund": False}
+# CSA-28: receives every (message, metadata) a streamed graph run emits.
+MessageHandler = Callable[[Any, dict], None]
 
 
 async def _ainvoke_graph(request: Request, graph_input: dict, config: dict, *, run_name: str, tags: list[str],
-                         invoke_from: str) -> dict:
-    """Invoke the customer-support graph for a request (see `_locked_ainvoke`).
+                         invoke_from: str, on_message: MessageHandler | None = None) -> dict:
+    """Run the customer-support graph for a request and return its final state (see `_locked_ainvoke`).
     A request flow's input resets REQUEST_FLAG_RESETS. When its run ends in `mark_summarize_due_node` (CSA-30),
     `summarize_node` is scheduled in the background on the same thread: the response is returned now, the summary is
-    written ~2-3 s later."""
+    written ~2-3 s later.
+    CSA-28: with `on_message`, the graph is streamed (`_locked_astream`) instead, for a streaming chat endpoint."""
     if invoke_from not in SUMMARIZE_INVOKES:
         graph_input = {**REQUEST_FLAG_RESETS, **graph_input}
     user_id = session_email(request)
+    run = dict(run_name=run_name, tags=tags, invoke_from=invoke_from, user_id=user_id)
     # 'A' will finish `mark_summarize_due_node` and return response immediately. The background summary 'S' will be scheduled in the following line.
-    # It's possible that 'B' invocation for the same thread arrives and acquire the thread lock before 'S' does, 'S' will summarize including 'B''s messages. 
+    # It's possible that 'B' invocation for the same thread arrives and acquire the thread lock before 'S' does, 'S' will summarize including 'B''s messages.
     # It might be out of order, but nothing is lost. The chance is slim ('B' got to arrive pretty fast)
-    state = await _locked_ainvoke(request.app, graph_input, config, run_name=run_name, tags=tags,
-                                  invoke_from=invoke_from, user_id=user_id)
+    if on_message is None:
+        state = await _locked_ainvoke(request.app, graph_input, config, **run)
+    else:
+        state = await _locked_astream(request.app, graph_input, config, on_message=on_message, **run)
     if state.get("summarize_due") and invoke_from not in SUMMARIZE_INVOKES:
         # app and user_id, not request: the task outlives the request.
         request.app.state.summaries.schedule(_background_summarize(request.app, config, user_id))
     return state
 
 
-async def _locked_ainvoke(app, graph_input: dict, config: dict, *, run_name: str, tags: list[str],
-                          invoke_from: str, user_id: str | None) -> dict:
-    """The only place the customer-support graph is invoked: under the thread's lock (CSA-30), so a request and a
-    background summary never write the same thread's checkpoint at the same time.
-    Traced in LangFuse when `app.state.langfuse` is set (see main.py lifespan). One CallbackHandler per invoke, as
+@asynccontextmanager
+async def _graph_run_scope(app, config: dict, *, run_name: str, tags: list[str], invoke_from: str,
+                           user_id: str | None) -> AsyncIterator[dict]:
+    """The scope every customer-support graph run (`_locked_ainvoke`, `_locked_astream`) happens in; yields the config
+    to run with. The run holds the thread's lock (CSA-30), so a request and a background summary never write the same
+    thread's checkpoint at the same time.
+    Traced in LangFuse when `app.state.langfuse` is set (see main.py lifespan). One CallbackHandler per run, as
     LangFuse advises. No flush here: the SDK exports in the background and main.py's lifespan calls `shutdown()` on
     exit, so a request never waits on LangFuse."""
-    graph = app.state.support_graph
     thread_id = config["configurable"]["thread_id"]
     # If a summary task and the next request for the same thread arrive, the lock ensures they don't interfere with each other.
     # it is locked in `async with entry.lock` within the `thread_lock` context manager instead of the whole `thread_lock` function
     async with app.state.summaries.thread_lock(thread_id):
         if not app.state.langfuse:
-            return await graph.ainvoke(graph_input, config)
+            yield config
+            return
         config = {**config, "callbacks": [CallbackHandler()], "run_name": run_name}
         with propagate_attributes(
             trace_name=LANGFUSE_CSA_TRACE_NAME,
@@ -71,7 +87,70 @@ async def _locked_ainvoke(app, graph_input: dict, config: dict, *, run_name: str
             tags=tags,
             metadata={"graph": "customer_support", "invoke_from": invoke_from},
         ):
-            return await graph.ainvoke(graph_input, config)
+            yield config
+
+
+async def _locked_ainvoke(app, graph_input: dict, config: dict, *, run_name: str, tags: list[str],
+                          invoke_from: str, user_id: str | None) -> dict:
+    """Invoke the customer-support graph inside `_graph_run_scope` (thread lock + LangFuse)."""
+    async with _graph_run_scope(app, config, run_name=run_name, tags=tags, invoke_from=invoke_from,
+                                user_id=user_id) as run_config:
+        return await app.state.support_graph.ainvoke(graph_input, run_config)
+
+
+async def _locked_astream(app, graph_input: dict, config: dict, *, run_name: str, tags: list[str],
+                          invoke_from: str, user_id: str | None, on_message: MessageHandler) -> dict:
+    """CSA-28: `_locked_ainvoke`, streamed. Every LLM token piece and message of the run goes to `on_message`
+    (message, metadata); returns the final state, the same dict `ainvoke` returns. The nodes are unchanged: under
+    stream_mode="messages", LangGraph streams their `ainvoke` LLM calls."""
+    state = None
+    async with _graph_run_scope(app, config, run_name=run_name, tags=tags, invoke_from=invoke_from,
+                                user_id=user_id) as run_config:
+        async for part in app.state.support_graph.astream(graph_input, run_config, stream_mode=["messages", "values"],
+                                                          version="v2"):
+            if part["ns"]:  # no subgraphs today; never mistake one's state or tokens for ours
+                continue
+            if part["type"] == "messages":
+                on_message(*part["data"])
+            elif part["type"] == "values":
+                state = part["data"]
+    if state is None:
+        raise RuntimeError(f"Graph run {run_name} returned no state")
+    return state
+
+
+def _stream_chat_turn(request: Request, graph_input: dict, config: dict, *, spec: ChatStreamSpec, run: dict,
+                      build_final: Callable[[dict], Awaitable[BaseModel]], error_msg: str) -> StreamingResponse:
+    """CSA-28: the streaming twin of a chat endpoint, as Server-Sent Events:
+    `delta` {text} while the LLM writes the reply (per `spec`), then `final` (the endpoint's non-streaming response,
+    built by `build_final` from the final state) or `error` {detail, status}.
+    The graph runs in its own task (kept and drained by app.state.summaries) that completes even if the client goes
+    away, so the checkpoint never holds a question without its answer. Call it only after the endpoint's pre-checks:
+    those must stay HTTP errors, and once the stream has started the status is 200."""
+    queue: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue()
+    streamer = ResponseStreamer(spec)
+
+    def on_message(message, metadata: dict) -> None:
+        if text := streamer.feed(chunk_text(spec, message, metadata)):
+            queue.put_nowait(("delta", {"text": text}))
+
+    async def produce() -> None:
+        try:
+            state = await _ainvoke_graph(request, graph_input, config, on_message=on_message, **run)
+            queue.put_nowait(("final", (await build_final(state)).model_dump(mode="json")))
+        except Exception as exc:
+            logger.exception(error_msg)
+            queue.put_nowait(("error", {"detail": f"{error_msg}: {exc}", "status": 500}))
+        finally:
+            queue.put_nowait(None)
+
+    request.app.state.summaries.schedule(produce())
+
+    async def events() -> AsyncIterator[tuple[str, dict]]:
+        while (event := await queue.get()) is not None:
+            yield event
+
+    return sse_wrapper(events())
 
 
 async def _background_summarize(app, config: dict, user_id: str | None) -> None:
@@ -162,12 +241,40 @@ async def invoke_order_init_workflow(support: OrderInitRequest, request: Request
         logger.exception(error_msg)
         raise HTTPException(status_code=500, detail=f"{error_msg}: {exc}")
     
+ORDER_CONTINUE_RUN = dict(run_name="order_inquiry", tags=["order_inquiry", "chat"], invoke_from="order_continue")
+ORDER_CONTINUE_ERROR = "Error continuing customer-support order_inquiry"
+
+
 async def invoke_order_continue_workflow(support: GenericChatInput, request: Request) -> GenericResponse:
+    config, initial_state = await _prepare_order_continue(support, request)
+    try:
+        customer_support_state = await _ainvoke_graph(request, initial_state, config, **ORDER_CONTINUE_RUN)
+        return await _order_continue_response(support.thread_id, customer_support_state)
+    except Exception as exc:
+        logger.exception(ORDER_CONTINUE_ERROR)
+        raise HTTPException(status_code=500, detail=f"{ORDER_CONTINUE_ERROR}: {exc}")
+
+
+async def stream_order_continue_workflow(support: GenericChatInput, request: Request) -> StreamingResponse:
+    """CSA-28: `invoke_order_continue_workflow` as Server-Sent Events; `final` is its GenericResponse."""
+    config, initial_state = await _prepare_order_continue(support, request)
+    return _stream_chat_turn(request, initial_state, config, spec=ORDER_CHAT_STREAM, run=ORDER_CONTINUE_RUN,
+                             build_final=lambda state: _order_continue_response(support.thread_id, state),
+                             error_msg=ORDER_CONTINUE_ERROR)
+
+
+async def _order_continue_response(thread_id: str, state: dict) -> GenericResponse:
+    # async because a chat's `build_final` may read Redis (the return/ refund chat's rr_in_process).
+    return GenericResponse(thread_id=thread_id, response=state["response"])
+
+
+async def _prepare_order_continue(support: GenericChatInput, request: Request) -> tuple[dict, dict]:
+    """The checks (HTTP errors) and the graph input of an order chat turn: (config, initial_state)."""
     graph = request.app.state.support_graph
     thread_id = support.thread_id
     await check_thread_owner(graph, thread_id, request)
     config = {"configurable": {"thread_id": thread_id}}
-   
+
     # Guard against a thread_id that was never initialized via /order/init (or whose init failed to find
     # an order): route_branch/order_continue_chat_node assume target_order is already populated, so without
     # this check a stale/uninitialized thread_id would crash the graph instead of returning a clear error.
@@ -188,17 +295,7 @@ async def invoke_order_continue_workflow(support: GenericChatInput, request: Req
     memory_dict = await group_memory(store= graph.store, user_id= existing_state.values.get("customer_context").customer_id, thread_id= thread_id, include_history=False)
     if memory_dict:
         initial_state.update(memory_dict)
-    try:
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="order_inquiry",
-            tags=["order_inquiry", "chat"], invoke_from="order_continue")
-        return GenericResponse(
-            thread_id=thread_id,
-            response=customer_support_state["response"],
-        )
-    except Exception as exc:
-        error_msg = "Error continuing customer-support order_inquiry"
-        logger.exception(error_msg)
-        raise HTTPException(status_code=500, detail=f"{error_msg}: {exc}")
+    return config, initial_state
 
 async def invoke_exchange_return_recommendation_workflow(exchange_return_reason: ExchangeOrReturnInput, request: Request) -> ExchangeOrReturnOutput:
     graph = request.app.state.support_graph

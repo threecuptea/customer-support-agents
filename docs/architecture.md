@@ -57,6 +57,10 @@ A CSA refund request is created `pending` by `/return_refund/init` (one per orde
 
 `summarize_node` compresses a thread's messages into `summary` and long-term memory. Request flows never wait for it: they end at `mark_summarize_due_node`, and the service runs the summary on the same thread in a background `asyncio` task after the response is returned. A per-thread `asyncio.Lock` makes the next request (or Exit) on that thread wait for an unfinished summary, so two runs never write one thread's checkpoint at the same time. Exit summarizes too, and skips the LLM when nothing is new. Details, rejected options and measurements: [CSA-30](impl/CSA-30-background-summary.md)
 
+## Chat replies are streamed
+
+The order chat has a streaming twin, `/order/continue/stream`, that sends the reply as Server-Sent Events (`delta` while the LLM writes, then `final`: the same JSON as `/order/continue`, or `error`). The nodes do not change: the service runs the graph with `astream(stream_mode=["messages", "values"])` under the same thread lock and Langfuse scope as `ainvoke`, and LangGraph streams the node's LLM call. A per-node `ChatStreamSpec` says which node's tokens to read and when its `response` may be shown; the order chat waits until `escalate` is read as false, because an escalated reply is replaced by a fixed message. The graph runs in its own task, so a client that goes away never leaves a question without its answer. The UI falls back to the non-streaming endpoint when the stream cannot start or fails before any text. Details: [CSA-28](impl/CSA-28-streaming.md)
+
 ## Deployment: two containers plus Redis
 
 `docker compose up` (or `scripts/start-<os>.sh`) runs three services on the compose network:
