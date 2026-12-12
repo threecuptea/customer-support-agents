@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import os
+import warnings
 from typing import Any, List, Optional
 
 from langchain.chat_models import init_chat_model
@@ -35,6 +36,14 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
 logger = logging.getLogger(__name__)
+
+# CSA-28: when a structured (json_schema) call streams, langchain-openai serializes the parsed Pydantic object into a
+# field typed `None` and Pydantic warns on every call. Harmless (the result is right); silence only that warning.
+warnings.filterwarnings(
+    "ignore",
+    message=r"(?s)Pydantic serializer warnings:.*PydanticSerializationUnexpectedValue\(Expected `none`.*field_name='parsed'",
+    category=UserWarning,
+)
 
 # Per-attempt timeout (seconds) and retries of a real LLM call (CSA-27); override with LLM_TIMEOUT/ LLM_MAX_RETRIES.
 # Worst case per call ~ (1 + retries) * timeout plus backoff. Our calls take ~1-4 s (p90 ~3 s in Langfuse).

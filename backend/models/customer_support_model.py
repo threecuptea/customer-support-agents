@@ -243,10 +243,15 @@ class OrderInitRequest(BaseModel):
     order_number_provided: int
 
 class OrderStructuredOutput(BaseModel):
-    response: str
-    escalate: bool = False
+    # CSA-28: field order is load-bearing. Strict json_schema output follows it, and the reply is streamed only once
+    # `escalate` has been read as false (an escalated turn replaces `response` with a fixed message), so the decision
+    # fields come BEFORE `response`. See ORDER_CHAT_STREAM in workflows/reply_stream.py.
+    # `escalation_reason` before `escalate`: with `escalate` first, gpt-4o-mini escalated a customer dropping a pending
+    # return (harness OC-19: 0/10 vs 10/10); naming the reason (or null) first keeps it at 10/10.
     escalation_reason: ESCALATE_REASON | None = None
+    escalate: bool = False
     order_issue_resolved: bool = False
+    response: str
 
 class OrderInitResponse(GenericResponse):
     target_order: Order | None = None
