@@ -19,7 +19,8 @@ import logging
 from workflows.customer_support_utils import check_if_order_to_return_in_valid_state, group_memory, blank_return_refund_state
 from langfuse.langchain import CallbackHandler
 from shared.helper import sse_wrapper
-from workflows.reply_stream import ORDER_CHAT_STREAM, ChatStreamSpec, ResponseStreamer, chunk_text
+from workflows.reply_stream import ORDER_CHAT_STREAM, RETURN_REFUND_CHAT_STREAM, ChatStreamSpec, ResponseStreamer, \
+    chunk_text
 
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -39,7 +40,7 @@ REQUEST_FLAG_RESETS = {"summarize_due": False, "summarize_on_exit": False,
 MessageHandler = Callable[[Any, dict], None]
 
 
-async def _ainvoke_graph(request: Request, graph_input: dict, config: dict, *, run_name: str, tags: list[str],
+async def _run_graph(request: Request, graph_input: dict, config: dict, *, run_name: str, tags: list[str],
                          invoke_from: str, on_message: MessageHandler | None = None) -> dict:
     """Run the customer-support graph for a request and return its final state (see `_locked_ainvoke`).
     A request flow's input resets REQUEST_FLAG_RESETS. When its run ends in `mark_summarize_due_node` (CSA-30),
@@ -59,7 +60,7 @@ async def _ainvoke_graph(request: Request, graph_input: dict, config: dict, *, r
         state = await _locked_astream(request.app, graph_input, config, on_message=on_message, **run)
     if state.get("summarize_due") and invoke_from not in SUMMARIZE_INVOKES:
         # app and user_id, not request: the task outlives the request.
-        request.app.state.summaries.schedule(_background_summarize(request.app, config, user_id))
+        request.app.state.graph_tasks.schedule(_background_summarize(request.app, config, user_id))
     return state
 
 
@@ -75,7 +76,7 @@ async def _graph_run_scope(app, config: dict, *, run_name: str, tags: list[str],
     thread_id = config["configurable"]["thread_id"]
     # If a summary task and the next request for the same thread arrive, the lock ensures they don't interfere with each other.
     # it is locked in `async with entry.lock` within the `thread_lock` context manager instead of the whole `thread_lock` function
-    async with app.state.summaries.thread_lock(thread_id):
+    async with app.state.graph_tasks.thread_lock(thread_id):
         if not app.state.langfuse:
             yield config
             return
@@ -119,12 +120,17 @@ async def _locked_astream(app, graph_input: dict, config: dict, *, run_name: str
     return state
 
 
+STREAM_TAG = "stream"
+
+
 def _stream_chat_turn(request: Request, graph_input: dict, config: dict, *, spec: ChatStreamSpec, run: dict,
-                      build_final: Callable[[dict], Awaitable[BaseModel]], error_msg: str) -> StreamingResponse:
+                      build_final: Callable[[dict], Awaitable[BaseModel]], error_msg: str,
+                      value_error_status: int = 500) -> StreamingResponse:
     """CSA-28: the streaming twin of a chat endpoint, as Server-Sent Events:
     `delta` {text} while the LLM writes the reply (per `spec`), then `final` (the endpoint's non-streaming response,
-    built by `build_final` from the final state) or `error` {detail, status}.
-    The graph runs in its own task (kept and drained by app.state.summaries) that completes even if the client goes
+    built by `build_final` from the final state) or `error` {detail, status}. `status` is what the non-streaming
+    endpoint would answer: `value_error_status` for a ValueError (a node's Redis check), else 500.
+    The graph runs in its own task (kept and drained by app.state.graph_tasks) that completes even if the client goes
     away, so the checkpoint never holds a question without its answer. Call it only after the endpoint's pre-checks:
     those must stay HTTP errors, and once the stream has started the status is 200."""
     queue: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue()
@@ -136,15 +142,18 @@ def _stream_chat_turn(request: Request, graph_input: dict, config: dict, *, spec
 
     async def produce() -> None:
         try:
-            state = await _ainvoke_graph(request, graph_input, config, on_message=on_message, **run)
+            # The `stream` tag tells a streamed turn from a non-streamed one in Langfuse (same trace and run names).
+            state = await _run_graph(request, graph_input, config, on_message=on_message,
+                                         **{**run, "tags": [*run["tags"], STREAM_TAG]})
             queue.put_nowait(("final", (await build_final(state)).model_dump(mode="json")))
         except Exception as exc:
             logger.exception(error_msg)
-            queue.put_nowait(("error", {"detail": f"{error_msg}: {exc}", "status": 500}))
+            status = value_error_status if isinstance(exc, ValueError) else 500
+            queue.put_nowait(("error", {"detail": f"{error_msg}: {exc}", "status": status}))
         finally:
             queue.put_nowait(None)
 
-    request.app.state.summaries.schedule(produce())
+    request.app.state.graph_tasks.schedule(produce())
 
     async def events() -> AsyncIterator[tuple[str, dict]]:
         while (event := await queue.get()) is not None:
@@ -188,7 +197,7 @@ async def invoke_general_others_workflow(support: GeneralSupportRequest, request
     if memory_dict:
         initial_state.update(memory_dict)
     try:
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="general_others",
+        customer_support_state = await _run_graph(request, initial_state, config, run_name="general_others",
             tags=["general_others"], invoke_from="general_others")
         return GenericResponse(
            thread_id=thread_id,
@@ -229,7 +238,7 @@ async def invoke_order_init_workflow(support: OrderInitRequest, request: Request
     if memory_dict:
         initial_state.update(memory_dict)
     try:
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="order_inquiry",
+        customer_support_state = await _run_graph(request, initial_state, config, run_name="order_inquiry",
             tags=["order_inquiry", "init"], invoke_from="order_init")
         return OrderInitResponse(
             thread_id=thread_id,
@@ -248,7 +257,7 @@ ORDER_CONTINUE_ERROR = "Error continuing customer-support order_inquiry"
 async def invoke_order_continue_workflow(support: GenericChatInput, request: Request) -> GenericResponse:
     config, initial_state = await _prepare_order_continue(support, request)
     try:
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, **ORDER_CONTINUE_RUN)
+        customer_support_state = await _run_graph(request, initial_state, config, **ORDER_CONTINUE_RUN)
         return await _order_continue_response(support.thread_id, customer_support_state)
     except Exception as exc:
         logger.exception(ORDER_CONTINUE_ERROR)
@@ -322,7 +331,7 @@ async def invoke_exchange_return_recommendation_workflow(exchange_return_reason:
         "escalation_reason": None,   
     }     
     try:
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="exchange_or_return",
+        customer_support_state = await _run_graph(request, initial_state, config, run_name="exchange_or_return",
             tags=["exchange_or_return"], invoke_from="exchange_return_recommendation")
         return ExchangeOrReturnOutput(
             thread_id=thread_id,
@@ -356,7 +365,7 @@ async def invoke_return_refund_init_workflow(order_to_return: OrderToReturn, req
         memory_dict = await group_memory(store= graph.store, user_id= existing_state.values.get("customer_context").customer_id, thread_id= thread_id, include_history=False)
         if memory_dict:
             initial_state.update(memory_dict)
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="return_refund",
+        customer_support_state = await _run_graph(request, initial_state, config, run_name="return_refund",
             tags=["return_refund", "init"], invoke_from="return_refund_init")
 
         rr_in_process = await request.app.state.redis_adapter.retrieve_refund_request(customer_support_state["rr_id_in_process"])
@@ -400,7 +409,7 @@ async def invoke_return_refund_process_workflow(request_to_process: ReturnRefund
             "proceed_to_process_return_refund": True,
             "notes_for_human_review_override": request_to_process.notes_for_human_review_override
         }
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="return_refund",
+        customer_support_state = await _run_graph(request, initial_state, config, run_name="return_refund",
             tags=["return_refund", "process"], invoke_from="return_refund_process")
         
         rr_in_process = await request.app.state.redis_adapter.retrieve_refund_request(customer_support_state["rr_id_in_process"])
@@ -422,7 +431,49 @@ async def invoke_return_refund_process_workflow(request_to_process: ReturnRefund
         # ValueError: the node found the request gone from Redis or no longer `pending`.
         raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
 
+RETURN_REFUND_CHAT_RUN = dict(run_name="return_refund", tags=["return_refund", "chat"], invoke_from="return_refund_chat")
+
+
+def _return_refund_chat_error(thread_id: str) -> str:
+    return f"Error chat about a return refund request for thread: {thread_id}"
+
+
 async def invoke_return_refund_chat_workflow(support: GenericChatInput, request: Request) -> ReturnRefundChatResponse:
+    config, initial_state, rr_id_in_process = await _prepare_return_refund_chat(support, request)
+    try:
+        customer_support_state = await _run_graph(request, initial_state, config, **RETURN_REFUND_CHAT_RUN)
+        return await _return_refund_chat_response(request, support.thread_id, rr_id_in_process, customer_support_state)
+    except Exception as exc:
+        error_msg = _return_refund_chat_error(support.thread_id)
+        logger.exception(error_msg)
+        # ValueError: the node found the request gone from Redis.
+        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
+
+
+async def stream_return_refund_chat_workflow(support: GenericChatInput, request: Request) -> StreamingResponse:
+    """CSA-28: `invoke_return_refund_chat_workflow` as Server-Sent Events; `final` is its ReturnRefundChatResponse."""
+    config, initial_state, rr_id_in_process = await _prepare_return_refund_chat(support, request)
+    return _stream_chat_turn(
+        request, initial_state, config, spec=RETURN_REFUND_CHAT_STREAM, run=RETURN_REFUND_CHAT_RUN,
+        build_final=lambda state: _return_refund_chat_response(request, support.thread_id, rr_id_in_process, state),
+        error_msg=_return_refund_chat_error(support.thread_id), value_error_status=400)
+
+
+async def _return_refund_chat_response(request: Request, thread_id: str, rr_id_in_process: int,
+                                       state: dict) -> ReturnRefundChatResponse:
+    # Re-read after the graph: a Slack decision may have changed the status, and the UI shows this copy.
+    rr_in_process = await request.app.state.redis_adapter.retrieve_refund_request(rr_id_in_process)
+    return ReturnRefundChatResponse(
+        thread_id=thread_id,
+        response=state["response"],
+        request_human_review_return_refund=state["request_human_review_return_refund"],
+        rr_in_process=rr_in_process,
+    )
+
+
+async def _prepare_return_refund_chat(support: GenericChatInput, request: Request) -> tuple[dict, dict, int]:
+    """The checks (HTTP errors) and the graph input of a return/ refund chat turn: (config, initial_state,
+    rr_id_in_process)."""
     graph = request.app.state.support_graph
     thread_id = support.thread_id
     await check_thread_owner(graph, thread_id, request)
@@ -434,30 +485,15 @@ async def invoke_return_refund_chat_workflow(support: GenericChatInput, request:
             status_code=400,
             detail="Return/ refund session not found or expired. Please Exit and re-login.",
         )
-    try:
-        message = HumanMessage(content= support.user_conversation)
-        initial_state = {
-            "messages": [message],
-            "desire_to_chat_return_refund": True,
-        }
-        memory_dict = await group_memory(store= graph.store, user_id= existing_state.values.get("customer_context").customer_id, thread_id= thread_id, include_history=False)
-        if memory_dict:
-            initial_state.update(memory_dict)
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="return_refund",
-            tags=["return_refund", "chat"], invoke_from="return_refund_chat")
-        # Re-read after the graph: a Slack decision may have changed the status, and the UI shows this copy.
-        rr_in_process = await request.app.state.redis_adapter.retrieve_refund_request(rr_id_in_process)
-        return ReturnRefundChatResponse(
-            thread_id = thread_id,
-            response = customer_support_state["response"],
-            request_human_review_return_refund = customer_support_state["request_human_review_return_refund"],
-            rr_in_process = rr_in_process,
-        )
-    except Exception as exc:
-        error_msg = f"Error chat about a return refund request for thread: {thread_id}"
-        logger.exception(error_msg)
-        # ValueError: the node found the request gone from Redis.
-        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=f"{error_msg}: {exc}")
+    initial_state = {
+        "messages": [HumanMessage(content=support.user_conversation)],
+        "desire_to_chat_return_refund": True,
+    }
+    memory_dict = await group_memory(store=graph.store, user_id=existing_state.values.get("customer_context").customer_id,
+                                     thread_id=thread_id, include_history=False)
+    if memory_dict:
+        initial_state.update(memory_dict)
+    return config, initial_state, rr_id_in_process
 
 async def invoke_return_refund_cancel_workflow(cancel: ReturnRefundCancelRequest, request: Request) -> GenericResponse:
     graph = request.app.state.support_graph
@@ -479,7 +515,7 @@ async def invoke_return_refund_cancel_workflow(cancel: ReturnRefundCancelRequest
             "support_category": "return_refund",
             "proceed_to_cancel_return_refund": True,
         }
-        customer_support_state = await _ainvoke_graph(request, initial_state, config, run_name="return_refund",
+        customer_support_state = await _run_graph(request, initial_state, config, run_name="return_refund",
             tags=["return_refund", "cancel"], invoke_from="return_refund_cancel")
         return GenericResponse(thread_id=thread_id, response=customer_support_state["response"])
     except Exception as exc:
@@ -517,7 +553,7 @@ async def invoke_summarize_on_exit(support: SummarizeOnExit, request: Request):
     await check_thread_owner(graph, thread_id, request)
     config = {"configurable": {"thread_id": thread_id}}
     try:
-        await _ainvoke_graph(request, {"summarize_on_exit": True}, config, run_name="summarize_on_exit",
+        await _run_graph(request, {"summarize_on_exit": True}, config, run_name="summarize_on_exit",
             tags=["summarize"], invoke_from="summarize_on_exit")
     except Exception as exc:
         error_msg = "Error summarize on exit"

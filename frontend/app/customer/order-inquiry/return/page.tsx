@@ -21,6 +21,7 @@ import { RETURN_POLICY } from "../../../../lib/return-policy";
 import { RefundRequest, isProcessed, statusTone } from "../../../../lib/refund-request";
 import { useRefundRequestSync } from "../../../../lib/use-refund-request-sync";
 import { useExitFlow } from "../../../../lib/use-exit-flow";
+import { streamChat } from "../../../../lib/stream-chat";
 
 // Backend API base URL — defaults to same-origin (single-container deploy).
 // Override with NEXT_PUBLIC_API_URL at build time for other setups.
@@ -308,15 +309,35 @@ export default function ExchangeReturnPage() {
     if (!trimmed || !threadId) return;
     setLoading(true);
     setError(null);
+    // CSA-28: the reply is streamed (see the order page): added at the first delta, grown by each one, and replaced
+    // by `final`, which also carries the review flag and the latest refund request.
+    let shown = false;
+    const setLastAnswer = (answer: (prev: string) => string) =>
+      setChatExchanges((prev) => prev.map((e, i) => (i === prev.length - 1 ? { ...e, answer: answer(e.answer) } : e)));
     try {
-      const res = await fetch(`${API_URL}/support/return_refund/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread_id: threadId, user_conversation: trimmed }),
+      const result = await streamChat<ReturnRefundChatResponse>({
+        url: `${API_URL}/support/return_refund/chat/stream`,
+        fallbackUrl: `${API_URL}/support/return_refund/chat`,
+        body: { thread_id: threadId, user_conversation: trimmed },
+        onDelta: (text) => {
+          if (shown) {
+            setLastAnswer((prev) => prev + text);
+          } else {
+            shown = true;
+            setChatExchanges((prev) => [...prev, { question: trimmed, answer: text }]);
+          }
+        },
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: ReturnRefundChatResponse = await res.json();
-      setChatExchanges((prev) => [...prev, { question: trimmed, answer: data.response }]);
+      if (result.kind === "http") throw new Error(`HTTP ${result.status}`);
+      if (result.kind === "error") {
+        // Not resent automatically: the backend may have saved the turn (see the order page).
+        if (shown) setChatInput("");
+        setError("The reply was interrupted. Please ask again.");
+        return;
+      }
+      const data = result.data;
+      if (shown) setLastAnswer(() => data.response);
+      else setChatExchanges((prev) => [...prev, { question: trimmed, answer: data.response }]);
       setRequestHumanReview(data.request_human_review_return_refund);
       if (data.rr_in_process) setRefundRequest(data.rr_in_process);
       setChatInput("");

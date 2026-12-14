@@ -9,7 +9,7 @@ from models.customer_support_model import ExchangeOrReturnOutput, GeneralSupport
 import logging
 from services.customer_support_service import invoke_general_others_workflow, invoke_order_init_workflow, invoke_order_continue_workflow, stream_order_continue_workflow, \
     invoke_exchange_return_recommendation_workflow, invoke_return_refund_init_workflow,  invoke_return_refund_process_workflow, \
-    invoke_return_refund_chat_workflow, invoke_return_refund_cancel_workflow, invoke_summarize_on_exit, retrieve_refund_request, retrieve_refund_requests_by_order
+    invoke_return_refund_chat_workflow, stream_return_refund_chat_workflow, invoke_return_refund_cancel_workflow, invoke_summarize_on_exit, retrieve_refund_request, retrieve_refund_requests_by_order
 from routes.role_checker import RoleChecker
 
 
@@ -65,6 +65,12 @@ async def return_refund_process(request_to_process: ReturnRefundProcessRequest, 
 async def return_refund_chat(support: GenericChatInput, request: Request = Depends(restrict_to_customer)) -> ReturnRefundChatResponse:
     logger.info(f"Chat about a return refund request for thread: {support.thread_id}")
     return await invoke_return_refund_chat_workflow(support, request)
+
+@router.post("/return_refund/chat/stream", response_class=StreamingResponse)
+async def return_refund_chat_stream(support: GenericChatInput, request: Request = Depends(restrict_to_customer)):
+    """CSA-28: /return_refund/chat as Server-Sent Events (delta/ final/ error); see stream_return_refund_chat_workflow."""
+    logger.info(f"Chat about a return refund request (stream) for thread: {support.thread_id}")
+    return await stream_return_refund_chat_workflow(support, request)
 
 @router.post("/return_refund/cancel")
 async def return_refund_cancel(cancel: ReturnRefundCancelRequest, request: Request = Depends(restrict_to_customer)) -> GenericResponse:

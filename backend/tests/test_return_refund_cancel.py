@@ -5,7 +5,7 @@ import pytest
 
 from main import app
 from models.customer_support_model import CustomerContext, RefundRequest
-from tests.background import SummaryDrainingTestClient
+from tests.background import TaskDrainingTestClient
 from tests.test_customer_support_return import _start_return_refund
 from workflows.customer_support import CustomerSupportAgent, RETURN_REFUND_CANCELED_MESSAGE
 
@@ -14,7 +14,7 @@ CANCEL = "/api/support/return_refund/cancel"
 
 @pytest.fixture(scope="module")
 def client():
-    with SummaryDrainingTestClient(app) as test_client:
+    with TaskDrainingTestClient(app) as test_client:
         yield test_client
 
 

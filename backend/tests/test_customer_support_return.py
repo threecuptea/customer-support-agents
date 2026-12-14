@@ -2,7 +2,7 @@ import asyncio
 
 from dotenv import load_dotenv
 from fastapi.testclient import TestClient
-from tests.background import SummaryDrainingTestClient
+from tests.background import TaskDrainingTestClient
 from langchain_core.messages import AIMessage, ChatMessage, HumanMessage, SystemMessage
 
 import pytest
@@ -25,7 +25,7 @@ shared_order_id = 12462
 @pytest.fixture(scope="class")
 def client():
     # `with` triggers the FastAPI lifespan so app.state.support_graph is built.
-    with SummaryDrainingTestClient(app) as test_client:
+    with TaskDrainingTestClient(app) as test_client:
         yield test_client
 
 # `redis_client` fixture lives in conftest.py (dedicated test Redis DB, never the dev DB 0).

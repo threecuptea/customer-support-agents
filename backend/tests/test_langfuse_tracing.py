@@ -1,4 +1,4 @@
-"""CSA-25: `_ainvoke_graph` adds LangFuse tracing only when `app.state.langfuse` is set, never flushes per request,
+"""CSA-25: `_run_graph` adds LangFuse tracing only when `app.state.langfuse` is set, never flushes per request,
 and does not leak the per-request callback into the caller's config."""
 import asyncio
 from types import SimpleNamespace
@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, ChatMessage, HumanMessage
 from langfuse.langchain import CallbackHandler
 
 import services.customer_support_service as svc
-from services.background_summaries import BackgroundSummaries
+from services.graph_tasks import GraphTasks
 from models.customer_support_model import OrderStructuredOutput
 from tests.llm_harness.cases import build_order_continue_state
 from workflows.customer_support import CustomerSupportAgent
@@ -32,16 +32,16 @@ class _FakeLangfuse:
 
 def _request(langfuse):
     graph = _FakeGraph()
-    state = SimpleNamespace(support_graph=graph, langfuse=langfuse, summaries=BackgroundSummaries())
+    state = SimpleNamespace(support_graph=graph, langfuse=langfuse, graph_tasks=GraphTasks())
     # CSA-25, it will return app.state.support_graph with _FakeGraph instance and app.state.langfuse with the provided langfuse instance.
-    # CSA-30: app.state.summaries holds the background summaries instance. I also return request.session of email attribute.
+    # CSA-30: app.state.graph_tasks holds the background summaries instance. I also return request.session of email attribute.
     return SimpleNamespace(app=SimpleNamespace(state=state), session={"email": "a@b.com"}), graph
 
 
-def test_ainvoke_graph_without_langfuse_passes_config_through():
+def test_run_graph_without_langfuse_passes_config_through():
     request, graph = _request(None)
     config = {"configurable": {"thread_id": "t1"}}
-    result = asyncio.run(svc._ainvoke_graph(request, {"x": 1}, config, run_name="r", tags=["t"], invoke_from="f"))
+    result = asyncio.run(svc._run_graph(request, {"x": 1}, config, run_name="r", tags=["t"], invoke_from="f"))
     assert result == {"response": "ok"}
     # CSA-30: a request flow's input always resets both summary flags; CSA-33: and the process/ cancel flags
     assert graph.calls == [({"x": 1, "summarize_due": False, "summarize_on_exit": False,
@@ -49,7 +49,7 @@ def test_ainvoke_graph_without_langfuse_passes_config_through():
                             {"configurable": {"thread_id": "t1"}})]
 
 
-def test_ainvoke_graph_with_langfuse_adds_callback_and_attributes(monkeypatch):
+def test_run_graph_with_langfuse_adds_callback_and_attributes(monkeypatch):
     seen = {}
 
     class _Propagate:
@@ -67,7 +67,7 @@ def test_ainvoke_graph_with_langfuse_adds_callback_and_attributes(monkeypatch):
     request, graph = _request(langfuse)
     config = {"configurable": {"thread_id": "t1"}}
 
-    asyncio.run(svc._ainvoke_graph(request, {"x": 1}, config, run_name="order_inquiry",
+    asyncio.run(svc._run_graph(request, {"x": 1}, config, run_name="order_inquiry",
                                    tags=["order_inquiry", "chat"], invoke_from="order_continue"))
 
     _, used_config = graph.calls[0]

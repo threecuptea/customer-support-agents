@@ -9,8 +9,8 @@ from langfuse.langchain import CallbackHandler
 import services.customer_support_service as svc
 from main import app
 from models.customer_support_model import ESCALATE_REASON, CustomerContext, OrderStructuredOutput
-from services.background_summaries import BackgroundSummaries
-from tests.background import SummaryDrainingTestClient
+from services.graph_tasks import GraphTasks
+from tests.background import TaskDrainingTestClient
 from tests.stream_fakes import parse_sse, streaming_structured_llm
 from workflows.customer_support import ESCALATE_MESSAGE, PREFIX_CANCEL_ORDER, ROLE_AGENT
 from workflows.reply_stream import ORDER_CHAT_STREAM
@@ -21,7 +21,7 @@ STREAM_URL = "/api/support/order/continue/stream"
 
 @pytest.fixture(scope="module")
 def auth_client():
-    with SummaryDrainingTestClient(app) as client:
+    with TaskDrainingTestClient(app) as client:
         resp = client.post("/api/auth", json={"email_addr": "anderson.cooper@cnn.com"})
         yield client, CustomerContext(**resp.json()[1])
 
@@ -133,7 +133,7 @@ def test_pre_checks_stay_http_errors(auth_client):
     assert resp.status_code == 400
     assert "session not found or expired" in resp.json()["detail"]
 
-    with SummaryDrainingTestClient(app) as anonymous:
+    with TaskDrainingTestClient(app) as anonymous:
         resp = anonymous.post(STREAM_URL, json={"thread_id": no_order_thread, "user_conversation": "hi"})
         assert resp.status_code in (401, 403)
 
@@ -166,7 +166,7 @@ class _StreamingGraph:
 
 
 def _request(graph, langfuse=None):
-    state = SimpleNamespace(support_graph=graph, langfuse=langfuse, summaries=BackgroundSummaries())
+    state = SimpleNamespace(support_graph=graph, langfuse=langfuse, graph_tasks=GraphTasks())
     return SimpleNamespace(app=SimpleNamespace(state=state), session={"email": "a@b.com"})
 
 
@@ -192,7 +192,7 @@ def test_stream_turn_events_resets_and_summary(monkeypatch):
     async def run():
         response = _stream_turn(request)
         chunks = await _collect(response)
-        await request.app.state.summaries.drain()
+        await request.app.state.graph_tasks.drain()
         return response, chunks
 
     response, chunks = asyncio.run(run())
@@ -219,15 +219,41 @@ def test_graph_run_finishes_when_the_client_goes_away():
         body = response.body_iterator
         first = await body.__anext__()
         assert "Hel" in first
-        assert "t1" in request.app.state.summaries._locks  # the run holds the thread lock
+        assert "t1" in request.app.state.graph_tasks._locks  # the run holds the thread lock
         await body.aclose()  # the client disconnected
         release.set()
-        await request.app.state.summaries.drain()
+        await request.app.state.graph_tasks.drain()
         return graph, request
 
     graph, request = asyncio.run(run())
     assert graph.finished
-    assert request.app.state.summaries._locks == {}  # and released it
+    assert request.app.state.graph_tasks._locks == {}  # and released it
+
+
+def test_streamed_turn_is_tagged_stream_in_langfuse(monkeypatch):
+    tags = []
+
+    class _Propagate:
+        def __init__(self, **kwargs):
+            tags.append(kwargs["tags"])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(svc, "propagate_attributes", _Propagate)
+    monkeypatch.setattr(svc, "_background_summarize", lambda app, config, user_id: _noop())
+    request = _request(_StreamingGraph(), langfuse=object())
+
+    async def run():
+        await _collect(_stream_turn(request))
+        await request.app.state.graph_tasks.drain()
+
+    asyncio.run(run())
+    assert tags == [["order_inquiry", "chat", svc.STREAM_TAG]]
+    assert svc.ORDER_CONTINUE_RUN["tags"] == ["order_inquiry", "chat"]  # the shared run is not changed
 
 
 def test_locked_astream_uses_the_langfuse_scope(monkeypatch):

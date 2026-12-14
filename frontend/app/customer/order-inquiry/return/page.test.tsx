@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithOrderInquiry, jsonResponse } from "../../../../lib/test-utils";
+import { renderWithOrderInquiry, jsonResponse, sseEvent, sseResponse } from "../../../../lib/test-utils";
 import { Order } from "../../../../lib/auth-context";
 import ExchangeReturnPage from "./page";
 import { REFUND_POLL_INTERVAL_MS } from "../../../../lib/use-refund-request-sync";
@@ -88,17 +88,65 @@ function pendingRequest(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
+// The /return_refund/init reply of an auto-rejected request (the chat is offered after it).
+function rejectedInitResponse() {
+  return {
+    thread_id: "t1",
+    response: "rejected",
+    initial_return_refund_decision: {
+      order_refund_status:
+        "The return/ refund request has been rejected by an automatic agent because it has passed the return window deadline",
+    },
+    rr_in_process: {
+      refund_request_id: 0,
+      request_date: "2026-08-01T00:00:00Z",
+      status: "pending",
+      requires_manual_approval: false,
+      requires_manual_approval_reason: null,
+      notes_for_human_review_override: null,
+      decided_by: null,
+      decision_reason: null,
+      decided_date: null,
+      returned_order: {
+        origin_order_id: 2001,
+        original_delivery_date: "2026-07-05T00:00:00Z",
+        returned_date: null,
+        status: "pending",
+        tax_applied_rate: 0.08,
+        estimated_amount_refund_incl_tax: 60.52,
+        refurbished_amount_incl_tax: 0,
+        processed_date: null,
+      },
+    },
+  };
+}
+
+// CSA-28: the chat posts to /return_refund/chat/stream first. By default that answers 404, so the page falls back to
+// /return_refund/chat and the tests keep exercising (and indexing) the non-streaming call; a test can set `chatStream`
+// to answer it with an event stream instead.
+let chatStream: () => Promise<Response>;
+
+function stubFetch(fetchMock: ReturnType<typeof vi.fn>) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) =>
+      String(url).endsWith("/return_refund/chat/stream") ? chatStream() : fetchMock(url, init)
+    )
+  );
+}
+
 beforeEach(() => {
   push.mockClear();
   replace.mockClear();
   vi.restoreAllMocks();
+  chatStream = () => Promise.resolve(new Response(null, { status: 404 }));
 });
 
 async function goToItemizeStep(reasonLabelRegex: RegExp = /wrong size or fit/i) {
   const fetchMock = vi.fn().mockResolvedValueOnce(
     jsonResponse({ thread_id: "t1", response: "We recommend 'Return'." })
   );
-  vi.stubGlobal("fetch", fetchMock);
+  stubFetch(fetchMock);
 
   renderWithOrderInquiry(<ExchangeReturnPage />, {
     seedSession: sessionWith(deliveredOrder),
@@ -135,7 +183,7 @@ describe("ExchangeReturnPage", () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       jsonResponse({ thread_id: "t1", response: "We recommend 'exchange'." })
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetch(fetchMock);
 
     renderWithOrderInquiry(<ExchangeReturnPage />, {
       seedSession: sessionWith(deliveredOrder),
@@ -195,7 +243,7 @@ describe("ExchangeReturnPage", () => {
 
   it("requires acknowledging the policy checkbox before proceeding", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ thread_id: "t1", response: "ok" }));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetch(fetchMock);
 
     renderWithOrderInquiry(<ExchangeReturnPage />, {
       seedSession: sessionWith(deliveredOrder),
@@ -412,6 +460,54 @@ describe("ExchangeReturnPage", () => {
     expect(chatBody).toEqual({ thread_id: "t1", user_conversation: "I really think this should be approved" });
   });
 
+  it("streams the chat reply, then applies the review flag from final (CSA-28)", async () => {
+    const fetchMock = await goToItemizeStep();
+    fetchMock.mockResolvedValueOnce(jsonResponse(rejectedInitResponse()));
+    await userEvent.click(screen.getAllByRole("checkbox")[0]);
+    await userEvent.click(screen.getByRole("button", { name: /^submit$/i }));
+    await screen.findByText("rejected");
+    await userEvent.click(screen.getByRole("button", { name: /i like to chat/i }));
+
+    let push!: ReadableStreamDefaultController<Uint8Array>;
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({ start: (c) => { push = c; } });
+    const stream = vi.fn(() => Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } })));
+    chatStream = stream;
+    await userEvent.type(screen.getByPlaceholderText(/can a human review/i), "Please approve it");
+    await userEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    push.enqueue(encoder.encode(sseEvent("delta", { text: "I can offer " })));
+    expect(await screen.findByText("I can offer")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/never wore the item/i)).not.toBeInTheDocument(); // the flag comes with final
+    push.enqueue(encoder.encode(sseEvent("delta", { text: "a human review." })));
+    push.enqueue(encoder.encode(sseEvent("final", {
+      thread_id: "t1", response: "I can offer a human review.", request_human_review_return_refund: true, rr_in_process: null,
+    })));
+    push.close();
+
+    expect(await screen.findByText("I can offer a human review.")).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/never wore the item/i)).toBeInTheDocument();
+    expect(stream).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to /return_refund/chat when the stream fails before any text (CSA-28)", async () => {
+    const fetchMock = await goToItemizeStep();
+    fetchMock.mockResolvedValueOnce(jsonResponse(rejectedInitResponse()));
+    await userEvent.click(screen.getAllByRole("checkbox")[0]);
+    await userEvent.click(screen.getByRole("button", { name: /^submit$/i }));
+    await screen.findByText("rejected");
+    await userEvent.click(screen.getByRole("button", { name: /i like to chat/i }));
+
+    chatStream = () => Promise.resolve(sseResponse([sseEvent("error", { detail: "LLM down", status: 500 })]));
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ thread_id: "t1", response: "Answered without streaming.", request_human_review_return_refund: false })
+    );
+    await userEvent.type(screen.getByPlaceholderText(/can a human review/i), "Hello?");
+    await userEvent.click(screen.getByRole("button", { name: /send/i }));
+    expect(await screen.findByText("Answered without streaming.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]).toMatch(/\/return_refund\/chat$/);
+  });
+
   it("has no Reset Input once the request exists: one refund request per order (CSA-23)", async () => {
     const fetchMock = await goToItemizeStep();
     expect(screen.getByRole("button", { name: /^submit$/i })).toBeInTheDocument();
@@ -521,7 +617,7 @@ describe("ExchangeReturnPage", () => {
           rr_being_processed: false,
         })
       );
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetch(fetchMock);
       renderWithOrderInquiry(<ExchangeReturnPage />, {
         seedSession: sessionWith(deliveredOrder),
         seedOrderInquiry: { threadId: "t1", targetOrder: deliveredOrder, refundRequest: pendingRequest(7) as never },
@@ -549,7 +645,7 @@ describe("ExchangeReturnPage", () => {
             rr_being_processed: false,
           })
         );
-        vi.stubGlobal("fetch", fetchMock);
+        stubFetch(fetchMock);
         renderWithOrderInquiry(<ExchangeReturnPage />, {
           seedSession: sessionWith(deliveredOrder),
           seedOrderInquiry: { threadId: "t1", targetOrder: deliveredOrder, refundRequest: pendingRequest(7) as never },
@@ -627,7 +723,7 @@ describe("ExchangeReturnPage", () => {
       it("Exit before the request is in process (resuming failed) exits without asking", async () => {
         const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "resume failed" }, false));
         fetchMock.mockResolvedValue(jsonResponse(null));
-        vi.stubGlobal("fetch", fetchMock);
+        stubFetch(fetchMock);
         renderWithOrderInquiry(<ExchangeReturnPage />, {
           seedSession: sessionWith(deliveredOrder),
           seedOrderInquiry: { threadId: "t1", targetOrder: deliveredOrder, refundRequest: pendingRequest(7) as never },
@@ -644,7 +740,7 @@ describe("ExchangeReturnPage", () => {
     it("does not show the itemized table while a pending request is being resumed", async () => {
       let release: (r: Response) => void = () => {};
       const fetchMock = vi.fn().mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetch(fetchMock);
       renderWithOrderInquiry(<ExchangeReturnPage />, {
         seedSession: sessionWith(deliveredOrder),
         seedOrderInquiry: { threadId: "t1", targetOrder: deliveredOrder, refundRequest: pendingRequest(7) as never },

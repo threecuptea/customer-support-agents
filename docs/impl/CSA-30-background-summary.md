@@ -1,6 +1,6 @@
 # CSA-30: Run summarize_node in the background, after the response is returned
 
-> Partly superseded by [CSA-28](CSA-28-streaming.md): graph runs go through `_locked_ainvoke` or `_locked_astream`, both inside `_graph_run_scope` (the thread lock and the Langfuse scope).
+> Partly superseded by [CSA-28](CSA-28-streaming.md): graph runs go through `_locked_ainvoke` or `_locked_astream`, both inside `_graph_run_scope` (the thread lock and the Langfuse scope). Renamed in CSA-28: `BackgroundSummaries`/ `app.state.summaries` is now `GraphTasks`/ `app.state.graph_tasks` (`services/graph_tasks.py`), `SummaryDrainingTestClient` is `TaskDrainingTestClient`, and `_ainvoke_graph` is `_run_graph`.
 
 > Run names changed after merge: `summarize_due` (background) and `summarize_on_exit` (Exit) instead of `summarize`. See [CSA-30 post-adjustment](CSA-30-post-adjustment.md).
 

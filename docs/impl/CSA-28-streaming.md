@@ -1,6 +1,6 @@
 # CSA-28: Stream chat-node replies to the UI (phase A: order chat)
 
-- **Status**: current (phase A). Phase B (return/refund chat) follows on a child branch.
+- **Status**: current. Phase A: the order chat. Phase B (child branch `csa-28-return-refund-stream`): the return/refund chat.
 - **Jira**: CSA-28 (scope, risks and Sonya's notes are in the ticket).
 
 ## Why
@@ -18,16 +18,16 @@ The wait in a chat turn is OpenAI's own response time (CSA-27), so the total tim
 - **Streaming rule per node** (`workflows/reply_stream.py`): a `ChatStreamSpec(node, skip_if=None)` names the node whose tokens are read and, optionally, a top-level bool that must be read as false before `response` is shown.
   - `ORDER_CHAT_STREAM = ChatStreamSpec("order_continue_chat_node", skip_if="escalate")` streams `response` only once `escalate` has been read as false. An escalated turn replaces the LLM's text with `PREFIX_* + ESCALATE_MESSAGE`, so it must never be shown.
   - The code veto (`escalation_allowed`) only turns true into false. A vetoed turn shows its reply at `final`, never a wrong one.
-  - `PartialJsonReader` decodes the `response` string of a flat JSON object a piece at a time, including escapes and `\uXXXX` and surrogate pairs split across pieces. It also records the top-level booleans. A nested value or non-JSON input (the mock LLM) raises, and streaming stops; the reply still comes in `final`.
+  - `ResponseStreamer` adds each piece to the text so far and parses it with `pydantic_core.from_json(text, allow_partial="trailing-strings")`: an unfinished `response` string comes back as far as it goes (escapes, `\uXXXX` and surrogate pairs split across pieces included), and a literal such as `fal` is left out until complete, so the gate is never read early. It returns the part of `response` not yet sent. Input that is not a JSON object (the mock LLM's plain text) stops streaming; the reply still comes in `final`.
   - `chunk_text` takes only `AIMessageChunk`s of the spec's node. LangGraph also emits the finished LLM message and the node's returned messages, which would repeat the whole reply.
 - **Field order**: `OrderStructuredOutput` is now `escalation_reason, escalate, order_issue_resolved, response`. Strict json_schema output follows the schema order, so the gate is known before the reply. A test checks that a spec's `skip_if` field comes before `response`.
   - `escalation_reason` must come BEFORE `escalate`. With `escalate` first, gpt-4o-mini escalated harness case OC-19 (a customer dropping a pending return) as HELP_NEW_RETURN_REFUND_REQUEST: 0/10, against 10/10 with the original order. Four orders were tried on OC-19 (gpt-4o-mini, 10 trials). Every order with `escalate` before `escalation_reason` failed 0/10, and every order with the reason first passed 10/10. Naming a reason (or null) first keeps the model from escalating without one. No prompt change was needed.
 - **Service** (`services/customer_support_service.py`):
   - `_graph_run_scope` is the thread lock plus the Langfuse scope, shared by `_locked_ainvoke` (unchanged behaviour) and the new `_locked_astream`.
   - `_locked_astream` runs `astream(stream_mode=["messages", "values"], version="v2")`, ignores subgraph parts (`ns != ()`) and returns the last `values` state, i.e. what `ainvoke` returns.
-  - `_ainvoke_graph(..., on_message=...)` picks the streamed run, so the flag resets and the summary scheduling are shared.
+  - `_run_graph(..., on_message=...)` picks the streamed run, so the flag resets and the summary scheduling are shared.
   - `_prepare_order_continue` does the checks and builds the input, for both the JSON and the stream endpoint. The checks run before the `StreamingResponse` exists, so they stay HTTP 400/401/403.
-  - `_stream_chat_turn` (the chat's spec, run names, `build_final` and error message as arguments) runs the graph in its own task, kept by `app.state.summaries` (strong reference, drained on shutdown). The task feeds a queue that the SSE body reads.
+  - `_stream_chat_turn` (the chat's spec, run names, `build_final` and error message as arguments) runs the graph in its own task, kept by `app.state.graph_tasks` (strong reference, drained on shutdown). The task feeds a queue that the SSE body reads.
   - The task completes even if the client goes away. The checkpoint never keeps a question without its answer, and the summary is still scheduled.
 - **SSE** (`shared/helper.py`): `sse_wrapper` (unused before) now writes named events with `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`.
 - **Frontend** (`lib/stream-chat.ts`, `order-inquiry/page.tsx`):
@@ -39,7 +39,24 @@ The wait in a chat turn is OpenAI's own response time (CSA-27), so the total tim
 - **Dev proxy**: `next.config.ts` sets `compress: false` in dev only. Production has no Next server.
 - **Warning filter** (`workflows/llm.py`): a streamed structured call makes Pydantic warn `PydanticSerializationUnexpectedValue(Expected none ... field_name='parsed')` on every call. It is harmless, and only that message is ignored.
 
+## Phase B: the return/refund chat
+
+- `POST /api/support/return_refund/chat/stream`; `final` is the `/return_refund/chat` JSON (`ReturnRefundChatResponse`, with `rr_in_process` re-read from Redis after the graph).
+- `RETURN_REFUND_CHAT_STREAM = ChatStreamSpec("return_refund_chat_node")`: no `skip_if`, because the node never rewrites `response` (only the review flag can be vetoed, and the flag arrives in `final`). `ReturnRefundStructuredOutput` keeps `response` first, so no LLM harness change.
+- `_prepare_return_refund_chat` (checks + graph input) and `_return_refund_chat_response` (the Redis re-read) are shared by the invoke and stream functions, as in phase A.
+- `_stream_chat_turn(..., value_error_status=400)`: a `ValueError` from the node (the request is gone from Redis) is an `error` event with `status: 400`, the code `/return_refund/chat` answers; the UI handles it as a 400 instead of falling back.
+- UI: the return page uses `streamChat` like the order page. The human-review notes box appears with `final`, not during the deltas.
+- Langfuse: a streamed turn's traces carry an extra `stream` tag (added in `_stream_chat_turn`); the trace name, run name and `invoke_from` are the same as the non-streaming endpoint's. A streamed generation also has a time to first token (`completionStartTime`), which the Langfuse handler records only when tokens arrive one by one; non-streamed generations leave it empty.
+- Chrome via the dev proxy (gpt-4.1-mini, one turn): first text 0.80 s, full reply 1.92 s, 64 DOM updates. The reply is longer than the order chat's, so streaming saves more here.
+
+## PR review (Dec 13)
+
+- **Renames** (the names said less than the code does since CSA-28): `BackgroundSummaries`/ `app.state.summaries` became `GraphTasks`/ `app.state.graph_tasks` in `services/graph_tasks.py`, because it also runs streamed turns and holds the thread locks; `BackgroundTasks` was not used because FastAPI has a class of that name. `SummaryDrainingTestClient` became `TaskDrainingTestClient`. `_ainvoke_graph` became `_run_graph`, because it runs `ainvoke` or `astream` (`_locked_ainvoke`/ `_locked_astream` keep their names: they do call those).
+- **The hand-written partial-JSON reader was replaced** by `pydantic_core.from_json(..., allow_partial="trailing-strings")` (pydantic_core 2.46). Checked at every cut point of a reply with escapes, a surrogate pair and the gate: no errors, the gate appears only when `false` is complete, and `response` only grows. About 130 lines of state machine and its tests went away. Only `chunk_text` is tied to LangGraph; `ResponseStreamer` takes plain strings, so another framework (OpenAI SDK, Google ADK) needs only its own small chunk adapter.
+
 ## Rejected options
+
+- **A hand-written partial-JSON state machine** (`PartialJsonReader`, the first version of this PR): correct, but pydantic_core already parses partial JSON, tested and in Rust.
 - **`stream_mode=["custom", ...]` with `get_stream_writer()` in the node** (suggested in the ticket). The node would have to stream its LLM call itself (`astream` instead of `ainvoke`). That changes the harness, `UsageRecorder` and every test fake, and the node would carry transport code. The messages mode gives the same tokens with no node change.
 - **Run the veto in the stream before the first delta.** This duplicates `escalation_allowed` outside the node. Gating on `escalate == false` is enough, because the veto never turns false into true.
 - **Reorder `ReturnRefundStructuredOutput`.** Its `response` is never rewritten and its flag arrives in `final`, so the reorder buys nothing and risks model behaviour (phase B streams it with no gate).
@@ -63,7 +80,7 @@ LLM harness after the field reorder (10 trials, threshold 80%; files `data/llm_c
 - Cost and latency of `order_continue_chat_node` are unchanged in kind ($/call 0.000194 on gpt-4o-mini, 0.000520 on gpt-4.1-mini).
 
 ## Tests
-- `tests/test_reply_stream.py`: the reader at every split point (also one character at a time, with `\uXXXX` and surrogates), bools, input after the object, keys inside strings, nested values and non-JSON; the `skip_if` rule; that each spec names a real node and its `skip_if` field precedes `response`; `chunk_text`; the SSE format.
+- `tests/test_reply_stream.py`: the streamer at every split point, gated and ungated (also one character at a time, with `\uXXXX` and surrogates), an incomplete gate literal, keys inside strings, non-JSON and non-object input; the `skip_if` rule; that each spec names a real node and its `skip_if` field precedes `response`; `chunk_text`; the SSE format.
 - `tests/test_order_continue_stream.py`: through the real graph with a streaming fake LLM (`tests/stream_fakes.py`):
   - deltas joined equal `final`;
   - `final` equals `/order/continue`'s response;
