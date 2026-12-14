@@ -7,8 +7,8 @@ arrives as an `AIMessageChunk` holding raw JSON text (strict json_schema output)
 
 - `ChatStreamSpec`: the streaming rule of ONE chat node: which node's tokens to read and, optionally, a boolean field
   that must be read as false before any of `response` is shown.
-- `PartialJsonReader`: reads that JSON a piece at a time and returns the newly decoded text of `response`.
-- `ResponseStreamer`: applies a spec's gate to the reader's output.
+- `ResponseStreamer`: parses that JSON as it grows (pydantic_core's partial JSON mode) and returns the new text of
+  `response`, once the spec's gate allows it.
 
 The text streamed is a preview: the `final` event always carries the reply from the graph's final state.
 """
@@ -18,6 +18,7 @@ import logging
 from dataclasses import dataclass
 
 from langchain_core.messages import AIMessageChunk, BaseMessage
+from pydantic_core import from_json
 
 logger = logging.getLogger(__name__)
 
@@ -51,163 +52,39 @@ def chunk_text(spec: ChatStreamSpec, message: BaseMessage, metadata: dict) -> st
     return "".join(block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text")
 
 
-_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
-_WS = " \t\r\n"
-
-
-class PartialJsonReader:
-    """Reads ONE flat JSON object a piece at a time (a piece may end anywhere, even inside an escape).
-    `feed` returns the newly decoded text of the top-level string field `text_field`; `bools` holds the top-level
-    true/false fields read so far; `done` is set at the object's closing brace and later input is ignored.
-    Raises ValueError on input that is not JSON, and on a nested object/ array value: the chat schemas are flat, so
-    one means something unexpected, and streaming just stops (the reply still comes in `final`)."""
-
-    def __init__(self, text_field: str = RESPONSE_FIELD) -> None:
-        self.text_field = text_field
-        self.bools: dict[str, bool] = {}
-        self.done = False
-        self._state = "start"
-        self._key = ""            # the top-level key whose value is being read
-        self._buf: list[str] = []  # the key or literal being read
-        self._escape = False
-        self._unicode: str | None = None  # hex digits of a \uXXXX escape
-        self._high: int | None = None     # a high surrogate waiting for its low half
-
-    def feed(self, piece: str) -> str:
-        out: list[str] = []
-        for c in piece:
-            if self.done:
-                break
-            self._step(c, out)
-        return "".join(out)
-
-    def _step(self, c: str, out: list[str]) -> None:
-        state = self._state
-        if state == "string":
-            text, closed = self._string_char(c)
-            if self._key == self.text_field:
-                out.append(text)
-            if closed:
-                self._state = "after_value"
-        elif state == "key":
-            text, closed = self._string_char(c)
-            self._buf.append(text)
-            if closed:
-                self._key, self._buf = "".join(self._buf), []
-                self._state = "colon"
-        elif state == "literal":
-            if c in _WS or c in ",}":
-                self._end_literal()
-                self._state = "after_value"
-                self._step(c, out)
-            else:
-                self._buf.append(c)
-        elif c in _WS:
-            return
-        elif state == "start":
-            self._expect(c, "{", "key_or_end")
-        elif state == "key_or_end":
-            if c == "}":
-                self.done = True
-            else:
-                self._expect(c, '"', "key")
-        elif state == "key_after_comma":
-            self._expect(c, '"', "key")
-        elif state == "colon":
-            self._expect(c, ":", "value")
-        elif state == "value":
-            if c == '"':
-                self._state = "string"
-            elif c in "{[":
-                raise ValueError("nested values are not read")
-            else:
-                self._state, self._buf = "literal", [c]
-        elif state == "after_value":
-            if c == "}":
-                self.done = True
-            else:
-                self._expect(c, ",", "key_after_comma")
-
-    def _expect(self, c: str, wanted: str, next_state: str) -> None:
-        if c != wanted:
-            raise ValueError(f"unexpected {c!r} in state {self._state}")
-        self._state = next_state
-
-    def _end_literal(self) -> None:
-        literal = "".join(self._buf)
-        self._buf = []
-        if literal in ("true", "false"):
-            self.bools[self._key] = literal == "true"
-
-    def _string_char(self, c: str) -> tuple[str, bool]:
-        """One character inside a string: (decoded text, string closed)."""
-        if self._unicode is not None:
-            self._unicode += c
-            if len(self._unicode) < 4:
-                return "", False
-            code = int(self._unicode, 16)
-            self._unicode = None
-            return self._code_point(code), False
-        if self._escape:
-            self._escape = False
-            if c == "u":
-                self._unicode = ""
-                return "", False
-            if c not in _ESCAPES:
-                raise ValueError(f"bad escape \\{c}")
-            return self._pending_high() + _ESCAPES[c], False
-        if c == "\\":
-            self._escape = True
-            return "", False
-        if c == '"':
-            return self._pending_high(), True
-        return self._pending_high() + c, False
-
-    def _code_point(self, code: int) -> str:
-        if 0xD800 <= code <= 0xDBFF:
-            text = self._pending_high()
-            self._high = code
-            return text
-        if 0xDC00 <= code <= 0xDFFF:
-            if self._high is None:
-                return "�"
-            high, self._high = self._high, None
-            return chr(0x10000 + ((high - 0xD800) << 10) + (code - 0xDC00))
-        return self._pending_high() + chr(code)
-
-    def _pending_high(self) -> str:
-        """A high surrogate not followed by its low half is not text: emit the replacement character."""
-        if self._high is None:
-            return ""
-        self._high = None
-        return "�"
-
-
 class ResponseStreamer:
     """Applies a ChatStreamSpec to the JSON pieces of one LLM call: `feed` returns the reply text that may be shown
-    now. Text read before the gate field is held, and dropped if the gate says not to stream. Input that is not JSON
-    (e.g. the mock LLM's plain text) stops the streaming; the `final` event still carries the reply."""
+    now. Each piece is added to the text so far, which is parsed as partial JSON (`pydantic_core.from_json` with
+    `allow_partial="trailing-strings"`: an unfinished `response` string is returned as far as it goes, and a literal
+    such as `fal` is left out until it is complete). Re-parsing the whole text costs little at chat-reply sizes (the
+    parser is jiter, in Rust). With `skip_if`, nothing is shown until that field is read as false, then all of
+    `response` so far; if it is true, nothing is. Input that is not a JSON object (e.g. the mock LLM's plain text)
+    stops the streaming; the `final` event still carries the reply."""
 
     def __init__(self, spec: ChatStreamSpec) -> None:
         self.spec = spec
-        self._reader = PartialJsonReader()
-        self._held: list[str] = []
+        self._json = ""
+        self._sent = 0  # characters of `response` already returned
         self._stopped = False
 
     def feed(self, piece: str) -> str:
         if self._stopped or not piece:
             return ""
+        self._json += piece
+        if not self._json.strip():
+            return ""
         try:
-            text = self._reader.feed(piece)
+            data = from_json(self._json, allow_partial="trailing-strings")
         except ValueError:
-            logger.debug("%s: stream is not JSON, the reply is sent at the end", self.spec.node)
+            data = None
+        if not isinstance(data, dict):
+            logger.debug("%s: stream is not a JSON object, the reply is sent at the end", self.spec.node)
             self._stopped = True
             return ""
-        if self.spec.skip_if is None:
-            return text
-        skip = self._reader.bools.get(self.spec.skip_if)
-        if skip is None:
-            self._held.append(text)
+        if self.spec.skip_if is not None and data.get(self.spec.skip_if) is not False:
+            return ""  # the gate is not read yet (hold), or says not to stream
+        text = data.get(RESPONSE_FIELD)
+        if not isinstance(text, str):
             return ""
-        held, self._held = "".join(self._held), []
-        return "" if skip else held + text
+        new, self._sent = text[self._sent:], len(text)
+        return new

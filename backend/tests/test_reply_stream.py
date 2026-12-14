@@ -1,4 +1,4 @@
-"""CSA-28: the partial-JSON reader, the streaming rules (ChatStreamSpec) and the SSE format."""
+"""CSA-28: the response streamer, the streaming rules (ChatStreamSpec) and the SSE format."""
 import json
 
 import pytest
@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, ChatMessage
 from models.customer_support_model import ESCALATE_REASON, OrderStructuredOutput, ReturnRefundStructuredOutput
 from shared.helper import sse_event
 from workflows.customer_support import CustomerSupportAgent
-from workflows.reply_stream import (ORDER_CHAT_STREAM, RESPONSE_FIELD, RETURN_REFUND_CHAT_STREAM, ChatStreamSpec, PartialJsonReader,
+from workflows.reply_stream import (ORDER_CHAT_STREAM, RESPONSE_FIELD, RETURN_REFUND_CHAT_STREAM, ChatStreamSpec,
                                     ResponseStreamer, chunk_text)
 
 # The structured output of each streamed node: its skip_if field must come before `response`.
@@ -21,48 +21,31 @@ def _order_json(response: str, escalate: bool = False, ascii_only: bool = False)
                       ensure_ascii=ascii_only)
 
 
-def _read_in_pieces(text: str, cuts: list[int]) -> str:
-    reader = PartialJsonReader()
+def _stream_in_pieces(spec: ChatStreamSpec, text: str, cuts: list[int]) -> str:
+    streamer = ResponseStreamer(spec)
     bounds = [0, *cuts, len(text)]
-    return "".join(reader.feed(text[a:b]) for a, b in zip(bounds, bounds[1:]))
+    return "".join(streamer.feed(text[a:b]) for a, b in zip(bounds, bounds[1:]))
 
 
 @pytest.mark.parametrize("ascii_only", [False, True])  # \uXXXX escapes (incl. a surrogate pair) when True
-def test_reader_decodes_response_at_every_split(ascii_only):
+@pytest.mark.parametrize("spec", [ORDER_CHAT_STREAM, ChatStreamSpec("any_node")])
+def test_response_is_decoded_at_every_split(spec, ascii_only):
+    """A piece may end anywhere, even inside an escape or a literal."""
     text = _order_json(TRICKY, ascii_only=ascii_only)
     for cut in range(len(text) + 1):
-        assert _read_in_pieces(text, [cut]) == TRICKY
-    assert _read_in_pieces(text, list(range(1, len(text)))) == TRICKY  # one character at a time
+        assert _stream_in_pieces(spec, text, [cut]) == TRICKY
+    assert _stream_in_pieces(spec, text, list(range(1, len(text)))) == TRICKY  # one character at a time
 
 
-def test_reader_reads_bools_and_skips_other_values():
-    reader = PartialJsonReader()
-    text = '{"n": 1.5, "reason": null, "other": "}", "escalate" : fal'
-    assert reader.feed(text) == ""
-    assert "escalate" not in reader.bools  # 'fal' is not a value yet
-    assert reader.feed('se, "response": "yes"}') == "yes"
-    assert reader.bools == {"escalate": False}
-    assert reader.done
+def test_gate_is_read_only_when_its_literal_is_complete():
+    streamer = ResponseStreamer(ORDER_CHAT_STREAM)
+    assert streamer.feed('{"n": 1.5, "reason": null, "other": "}", "nested": {"escalate": false}, "escalate" : fal') == ""
+    assert streamer.feed('se, "response": "ye') == "ye"
+    assert streamer.feed('s"}') == "s"
 
 
-def test_reader_ignores_input_after_the_object():
-    reader = PartialJsonReader()
-    text = _order_json("once")
-    assert reader.feed(text) == "once"
-    assert reader.feed(text) == ""  # e.g. the whole message emitted again
-
-
-def test_reader_does_not_take_a_key_inside_a_string():
-    reader = PartialJsonReader()
-    assert reader.feed('{"response": "\\"escalate\\": true", "escalate": false}') == '"escalate": true'
-    assert reader.bools == {"escalate": False}
-
-
-def test_reader_rejects_non_json_and_nested_values():
-    with pytest.raises(ValueError):
-        PartialJsonReader().feed("Here is a clear answer")
-    with pytest.raises(ValueError):
-        PartialJsonReader().feed('{"nested": {"response": "no"}}')
+def test_a_key_inside_a_string_is_not_taken():
+    assert _stream(ORDER_CHAT_STREAM, '{"escalate": false, "response": "\\"escalate\\": true"}') == '"escalate": true'
 
 
 def _stream(spec: ChatStreamSpec, text: str, piece: int = 3) -> str:
@@ -90,7 +73,7 @@ def test_ungated_spec_streams_and_non_json_stops_streaming():
     always = ChatStreamSpec("any_node")
     assert _stream(always, '{"response": "ok", "request_human_review_return_refund": true}') == "ok"
     assert _stream(always, "plain mock words") == ""
-    assert _stream(ORDER_CHAT_STREAM, '{"escalate": false, "x": [1], "response": "never"}') == ""
+    assert _stream(always, "[1, 2]") == ""  # JSON, but not an object
 
 
 @pytest.mark.parametrize("spec", list(SPEC_MODELS))

@@ -3,7 +3,7 @@ import pytest
 
 from main import app
 from models.customer_support_model import ReturnRefundStructuredOutput
-from tests.background import SummaryDrainingTestClient
+from tests.background import TaskDrainingTestClient
 from tests.stream_fakes import parse_sse, streaming_structured_llm
 from tests.test_customer_support_return import _start_return_refund
 from workflows.customer_support import ESCALATE_MESSAGE
@@ -15,7 +15,7 @@ STREAM_URL = "/api/support/return_refund/chat/stream"
 
 @pytest.fixture(scope="module")
 def client():
-    with SummaryDrainingTestClient(app) as test_client:
+    with TaskDrainingTestClient(app) as test_client:
         yield test_client
 
 
@@ -81,6 +81,6 @@ def test_pre_checks_stay_http_errors(client, redis_client):
     assert resp.status_code == 400
     assert "Return/ refund session not found or expired" in resp.json()["detail"]
 
-    with SummaryDrainingTestClient(app) as anonymous:
+    with TaskDrainingTestClient(app) as anonymous:
         resp = anonymous.post(STREAM_URL, json={"thread_id": thread_id, "user_conversation": "hi"})
         assert resp.status_code in (401, 403)

@@ -1,6 +1,6 @@
 """CSA-30: summarize_node runs in the background, after the response is returned.
 
-These tests use a plain TestClient (not SummaryDrainingTestClient) so they can observe the background task.
+These tests use a plain TestClient (not TaskDrainingTestClient) so they can observe the background task.
 The checkpoint is read on the app's own event loop (`client.portal.call`), so a read never races the task's sqlite
 connection from a second loop."""
 import asyncio
@@ -15,8 +15,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from main import app
 from models.customer_support_model import CustomerContext
-from services.background_summaries import BackgroundSummaries
-from tests.background import drain_summaries
+from services.graph_tasks import GraphTasks
+from tests.background import drain_graph_tasks
 from workflows.customer_support import CustomerSupportAgent
 
 RESOLVED_BY_FUZZY_MATCH = "What is your return policy?"  # general_issue_resolved -> mark_summarize_due_node
@@ -64,7 +64,7 @@ def install_summarize_llm(client, monkeypatch):
     for fake in installed:  # a failed assertion must not leave a task waiting on its gate
         if fake.gate is not None:
             _open(test_client, fake.gate)
-    drain_summaries(test_client)  # never leave a task behind for the next test
+    drain_graph_tasks(test_client)  # never leave a task behind for the next test
 
 
 def _wait_for(predicate, timeout=5.0):
@@ -102,7 +102,7 @@ def _open(test_client, gate: asyncio.Event) -> None:
 
 def test_response_returns_before_the_background_summary(client, install_summarize_llm):
     test_client, customer_context = client
-    # _ainvoke_graph schedules the summary only after _locked_ainvoke has returned the request's state (see the
+    # _run_graph schedules the summary only after _locked_ainvoke has returned the request's state (see the
     # `summaries.schedule(...)` call there). The gate holds the summary until we open it, so the test can tell
     # "the response did not wait" from "the summary happened to be fast", and catches a regression that awaits it.
     gate = _new_gate(test_client)
@@ -116,15 +116,15 @@ def test_response_returns_before_the_background_summary(client, install_summariz
     worker.join(timeout=5)
     assert not worker.is_alive(), "the response must not wait for the background summary"
     assert "We accept returns within 35 days" in result["response"]
-    assert test_client.app.state.summaries.pending == 1  # deterministic: the summary is held at the gate
+    assert test_client.app.state.graph_tasks.pending == 1  # deterministic: the summary is held at the gate
     _wait_for(lambda: fake.calls == 1)  # the background task reached the summary LLM ...
     assert fake.finished == 0           # ... which is still running
 
     _open(test_client, gate)
     # The fake LLM returning is not the end of summarize_node: it still saves memory and writes the checkpoint.
-    drain_summaries(test_client)
+    drain_graph_tasks(test_client)
     assert fake.finished == 1
-    assert test_client.app.state.summaries.pending == 0
+    assert test_client.app.state.graph_tasks.pending == 0
 
     values = _state(test_client, result["thread_id"])
     assert values["summary"] == SUMMARY_TEXT
@@ -146,7 +146,7 @@ def test_next_request_on_the_thread_waits_for_the_summary(client, install_summar
     time.sleep(0.3)
     # why the second request is still alive (running): it is blocked by the thread's lock while the summary task runs
     assert worker.is_alive(), "the second request must wait on the thread's lock while the summary runs"
-    assert test_client.app.state.summaries.pending == 1
+    assert test_client.app.state.graph_tasks.pending == 1
     assert second == {} # the second request has not yet executed and is blocked by the summary task
 
     # Another customer's thread is not blocked by this thread's lock.
@@ -157,7 +157,7 @@ def test_next_request_on_the_thread_waits_for_the_summary(client, install_summar
     worker.join(timeout=10)
     assert not worker.is_alive() # No longer running and it is done!!
     assert "takes 3 to 5 business days" in second["response"]
-    drain_summaries(test_client)
+    drain_graph_tasks(test_client)
     assert fake.finished == fake.calls == 3 # every summary (first thread twice, other thread once) completed
 
 # caplog is a built-in pytest fixture that captures messages emitted through Python’s standard logging module so that
@@ -168,7 +168,7 @@ def test_failing_summary_is_logged_and_next_turn_routes_normally(client, install
 
     with caplog.at_level(logging.ERROR, logger="services.customer_support_service"):
         data = _ask(test_client, customer_context)
-        drain_summaries(test_client)
+        drain_graph_tasks(test_client)
     assert "We accept returns within 35 days" in data["response"]
     assert any("Background summary failed" in r.getMessage() for r in caplog.records) # logged by logger.exception in _background_summarize
     # The failed run left summarize_due=True in the checkpoint ...
@@ -178,7 +178,7 @@ def test_failing_summary_is_logged_and_next_turn_routes_normally(client, install
     fake = install_summarize_llm(_FakeSummarizeLLM())
     data2 = _ask(test_client, customer_context, "How long does delivery take?", data["thread_id"])
     assert "takes 3 to 5 business days" in data2["response"]
-    drain_summaries(test_client)
+    drain_graph_tasks(test_client)
     values = _state(test_client, data["thread_id"])
     assert fake.finished == 1  # the retry summarizes everything since the last successful summary
     assert values["summary"] == SUMMARY_TEXT
@@ -189,7 +189,7 @@ def test_exit_right_after_a_background_summary_skips_the_llm(client, install_sum
     test_client, customer_context = client
     fake = install_summarize_llm(_FakeSummarizeLLM())
     thread_id = _ask(test_client, customer_context)["thread_id"]
-    drain_summaries(test_client)
+    drain_graph_tasks(test_client)
     assert fake.calls == 1
 
     resp = test_client.post("/api/support/exit", json={"thread_id": thread_id})
@@ -197,7 +197,7 @@ def test_exit_right_after_a_background_summary_skips_the_llm(client, install_sum
     assert fake.calls == 1, "nothing new since the background summary: Exit must not call the LLM again"
     values = _state(test_client, thread_id)
     assert values["summarize_on_exit"] is False and values["summarize_due"] is False
-    assert test_client.app.state.summaries.pending == 0  # Exit never schedules a background summary
+    assert test_client.app.state.graph_tasks.pending == 0  # Exit never schedules a background summary
 
 
 def test_exit_while_the_summary_runs_waits_for_it(client, install_summarize_llm):
@@ -212,7 +212,7 @@ def test_exit_while_the_summary_runs_waits_for_it(client, install_summarize_llm)
     worker.start()
     time.sleep(0.3)
     assert worker.is_alive()
-    assert test_client.app.state.summaries.pending == 1
+    assert test_client.app.state.graph_tasks.pending == 1
     assert result== {} # the 'execute' request has not yet executed and is blocked by the summary task
     
     _open(test_client, gate)
@@ -241,7 +241,7 @@ def install_summarize_llm_shutdown():
         agent = test_client.app.state.support_graph.nodes["summarize_node"].bound.afunc.__self__
         agent.summarize_llm = fake  # a fresh agent per lifespan, so no monkeypatch restore is needed
         _ask(test_client, CustomerContext(**resp.json()[1]))
-        assert test_client.app.state.summaries.pending == 1
+        assert test_client.app.state.graph_tasks.pending == 1
     return fake
 
 
@@ -249,7 +249,7 @@ def install_summarize_llm_shutdown():
 
 def test_thread_lock_serializes_a_thread_and_cleans_up():
     async def scenario():
-        summaries = BackgroundSummaries()
+        summaries = GraphTasks()
         order = []
 
         async def hold(thread_id, name, delay):
@@ -272,7 +272,7 @@ def test_thread_lock_serializes_a_thread_and_cleans_up():
 
 def test_drain_waits_for_scheduled_tasks():
     async def scenario():
-        summaries = BackgroundSummaries()
+        summaries = GraphTasks()
         done = []
 
         async def work():

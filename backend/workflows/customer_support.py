@@ -197,7 +197,7 @@ class CustomerSupportAgent:
     async def mark_summarize_due_node(self, state: CustomerSupportState) -> dict[str, Any]:
         """CSA-30: the request flows end here instead of in `summarize_node`, so the customer gets the response
         without waiting ~2-3 s for the summary LLM call. The service sees `summarize_due` after the graph returns
-        and runs `summarize_node` in the background on the same thread (see `_ainvoke_graph`).
+        and runs `summarize_node` in the background on the same thread (see `_run_graph`).
         No side effects here: a task started inside a node could not write its result into this thread's checkpoint."""
         return {"summarize_due": True}
 
@@ -739,7 +739,7 @@ class CustomerSupportAgent:
     ###############################################
     def route_branch(self, state: CustomerSupportState) -> str:
         # summarize_on_exit: the customer pressed 'Exit'. summarize_due (CSA-30): the service's background summary run.
-        # Request flows always reset both flags in their input (_ainvoke_graph), so a leftover flag never lands here.
+        # Request flows always reset both flags in their input (_run_graph), so a leftover flag never lands here.
         if state.get("summarize_on_exit") or state.get("summarize_due"):
             return "summarize_node"
         

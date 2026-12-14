@@ -187,7 +187,7 @@ class CustomerSupportState(MessagesState):
     request_human_review_return_refund: bool = False
     notes_for_human_review_override: str = None
     # CSA-33: the customer pressed 'Cancel' (or confirmed it on Exit) on a pending refund request. Reset by every other
-    # request flow in the service's `_ainvoke_graph`, so a failed cancel never hijacks the next request.
+    # request flow in the service's `_run_graph`, so a failed cancel never hijacks the next request.
     proceed_to_cancel_return_refund: bool = False
     summarize_on_exit: bool = False
     # CSA-30: set by mark_summarize_due_node; the service then runs summarize_node in the background, after the response.

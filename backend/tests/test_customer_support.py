@@ -1,5 +1,5 @@
 import asyncio
-from tests.background import SummaryDrainingTestClient
+from tests.background import TaskDrainingTestClient
 from models.demo_data import get_demo_customer
     
 import pytest
@@ -21,7 +21,7 @@ general_answer = "Exchange when your item has wrong size or fit or you want a di
 @pytest.fixture(scope="class")
 def auth_client():
     # `with` triggers the FastAPI lifespan so app.state.support_graph is built.
-    with SummaryDrainingTestClient(app) as test_client:
+    with TaskDrainingTestClient(app) as test_client:
         resp = test_client.post("/api/auth", json={"email_addr": "anderson.cooper@cnn.com"})
         customer_context = CustomerContext(**resp.json()[1])
         yield test_client, customer_context

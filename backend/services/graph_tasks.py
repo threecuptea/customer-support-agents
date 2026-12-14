@@ -1,12 +1,14 @@
-"""CSA-30: run `summarize_node` in the background, after the response is returned.
+"""The customer-support graph's background tasks and per-thread locks.
+CSA-30: runs `summarize_node` in the background, after the response is returned. CSA-28: also runs a streamed chat
+turn's graph (`_stream_chat_turn`), so it finishes even when the client goes away. (Named `BackgroundSummaries` /
+`app.state.summaries` before CSA-28.)
 
-`BackgroundSummaries` lives on `app.state.summaries` (created in main.py's lifespan) and holds:
+`GraphTasks` lives on `app.state.graph_tasks` (created in main.py's lifespan) and holds:
 - one `asyncio.Lock` per LangGraph thread. Every `graph.ainvoke` of the customer-support graph runs under its thread's
   lock (see `_locked_ainvoke` in customer_support_service.py), so the next request on a thread waits for an unfinished
   background summary instead of writing the checkpoint concurrently (LangGraph does not lock threads).
-- strong references to the background summary tasks (asyncio keeps only weak ones), so `drain()` can wait for them
-  on shutdown, before the checkpointer/ store and LangFuse are closed. CSA-28: a streaming chat turn's graph run is
-  such a task too (`_stream_chat_turn`), so it finishes even when the client goes away.
+- strong references to the background tasks (asyncio keeps only weak ones), so `drain()` can wait for them on
+  shutdown, before the checkpointer/ store and LangFuse are closed.
 
 An in-process lock is enough because the app runs as a single uvicorn process (the Dockerfile.main has no `--workers`);
 revisit (e.g. a Redis lock) if workers are ever added.
@@ -31,7 +33,7 @@ class _ThreadLock:
         self.users = 0  # holders + waiters; the entry is dropped when it reaches 0 so the dict doesn't grow forever
 
 
-class BackgroundSummaries:
+class GraphTasks:
     def __init__(self) -> None:
         self._locks: dict[str, _ThreadLock] = {}
         self._tasks: set[asyncio.Task] = set()
