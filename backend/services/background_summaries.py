@@ -5,7 +5,8 @@
   lock (see `_locked_ainvoke` in customer_support_service.py), so the next request on a thread waits for an unfinished
   background summary instead of writing the checkpoint concurrently (LangGraph does not lock threads).
 - strong references to the background summary tasks (asyncio keeps only weak ones), so `drain()` can wait for them
-  on shutdown, before the checkpointer/ store and LangFuse are closed.
+  on shutdown, before the checkpointer/ store and LangFuse are closed. CSA-28: a streaming chat turn's graph run is
+  such a task too (`_stream_chat_turn`), so it finishes even when the client goes away.
 
 An in-process lock is enough because the app runs as a single uvicorn process (the Dockerfile.main has no `--workers`);
 revisit (e.g. a Redis lock) if workers are ever added.

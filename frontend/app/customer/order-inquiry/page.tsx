@@ -17,6 +17,7 @@ import { useAuth, useRequireRole, Order } from "../../../lib/auth-context";
 import { useOrderInquiry } from "../../../lib/order-inquiry-context";
 import { RefundRequest, fetchRefundRequestForOrder, isProcessed, statusLabel, statusTone } from "../../../lib/refund-request";
 import { useRefundRequestSync } from "../../../lib/use-refund-request-sync";
+import { streamChat } from "../../../lib/stream-chat";
 
 // Backend API base URL — defaults to same-origin (single-container deploy).
 // Override with NEXT_PUBLIC_API_URL at build time for other setups.
@@ -277,22 +278,43 @@ export default function OrderInquiryPage() {
     if (!trimmed || !threadId) return;
     setLoading(true);
     setError(null);
+    // CSA-28: the reply is streamed. The exchange is added at the first delta and grows with each one; `final`
+    // (the authoritative reply) then replaces its answer. An escalated turn sends no delta, only `final`.
+    let shown = false;
+    const setLastAnswer = (answer: (prev: string) => string) =>
+      setExchanges((prev) => prev.map((e, i) => (i === prev.length - 1 ? { ...e, answer: answer(e.answer) } : e)));
     try {
-      const res = await fetch(`${API_URL}/support/order/continue`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread_id: threadId, user_conversation: trimmed }),
+      const result = await streamChat<GenericResponse>({
+        url: `${API_URL}/support/order/continue/stream`,
+        fallbackUrl: `${API_URL}/support/order/continue`,
+        body: { thread_id: threadId, user_conversation: trimmed },
+        onDelta: (text) => {
+          if (shown) {
+            setLastAnswer((prev) => prev + text);
+          } else {
+            shown = true;
+            setExchanges((prev) => [...prev, { question: trimmed, answer: text }]);
+          }
+        },
       });
-      if (res.status === 400) {
+      if (result.kind === "http" && result.status === 400) {
         // Thread expired/was never initialized — restart from order selection.
         backToSelection();
         setThreadId(null);
         setError("Your order inquiry session has expired. Please select your order again.");
         return;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: GenericResponse = await res.json();
-      setExchanges((prev) => [...prev, { question: trimmed, answer: data.response }]);
+      if (result.kind === "http") throw new Error(`HTTP ${result.status}`);
+      if (result.kind === "error") {
+        // Not resent automatically: the backend may have saved the turn. With part of the reply on screen, the
+        // question is shown above it; with nothing shown, the question stays in the input so it can be sent again.
+        if (shown) setConversation("");
+        setError("The reply was interrupted. Please ask again.");
+        return;
+      }
+      const reply = result.data.response;
+      if (shown) setLastAnswer(() => reply);
+      else setExchanges((prev) => [...prev, { question: trimmed, answer: reply }]);
       setConversation("");
       // The reply may have been generated from a request a Slack review just decided: refresh the card to match.
       void refreshRefundRequest();
