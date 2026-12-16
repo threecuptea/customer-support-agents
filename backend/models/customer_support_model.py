@@ -162,9 +162,9 @@ class CustomerSupportState(MessagesState):
     human_reviews: str = ""
     customer_context: CustomerContext
     support_category: Literal["order_inquiry", "exchange_or_return", "return_refund", "general_others"] = 'general_others'
-    general_inquiry: str
     escalation_reason: str = None # This is for the future use: escalating and summarizing the reason to slack's CSR channel
     general_issue_resolved: bool = False
+    general_issue_escalated: bool = False
     order_number_provided:  int
     target_order: Order = None
     order_is_revisit: bool = False # set by detect_order_revisit_node; routes order_init straight into order_continue_chat_node

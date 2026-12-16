@@ -347,3 +347,35 @@ REVISIT_CASES: list[Case] = [
     _rev("REV-5", "memory is about a DIFFERENT order -> not a revisit, no topic",
          status="delivered", memory=DIFFERENT_ORDER_MEMORY, revisit=False, topic=None),
 ]
+
+# ---------------------------------------------------------------- general_faq_llm_match_node
+
+def build_faq_state(*, question) -> dict:
+    return {
+        "messages": [HumanMessage(content=question)],
+        "general_issue_escalated": False,
+        "escalation_reason": None,
+        "general_issue_resolved": False,
+    }
+
+
+def _faq(case_id, description, *, question, **case_kwargs) -> Case:
+    return Case(
+        id=case_id, description=description,
+        build_state=lambda: build_faq_state(question),
+        **case_kwargs
+    )
+
+FAQ_MATCH_CASES: list[Case] = [
+    _faq("FAQ-1", "Track order: question matches FAQ -> resolved, no escalation",
+         question="How do I track my order?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}),
+    _faq("FAQ-2", "Cancel order: paraphrased FAQ -> resolved, no escalation",
+         question="Can I cancel my order if it has already shipped?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}),
+    _faq("FAQ-3", "Return policy in general matches FAQ -> resolved, no escalation",
+         question="What is your return policy?", expect={"general_issue_resolved": True, "general_issue_escalated": False}),
+    _faq("FAQ-4", "Return policy: pass return window -> resolved, no escalation",
+         question="What happens if I miss the return window?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}),
+    ]

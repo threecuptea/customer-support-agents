@@ -43,7 +43,7 @@ def fake_faq_llm_match_node(auth_client, monkeypatch):
             queues.append(faq_result)
             return {"parsed": faq_result}
         
-    monkeypatch.setattr(agent, "general_llm_for_faq_match_result", __FakeFaqMatchLLM())
+    monkeypatch.setattr(agent, "general_faq_llm", __FakeFaqMatchLLM())
     return queues
 
 
@@ -66,7 +66,7 @@ PSEUDO_CUSTOMER_CONTEXT = {
 def test_general_faq_fuzz_match_node_returns_chat_message():
     agent = CustomerSupportAgent(checkpointer=None, store=None)
     state = {
-        "general_inquiry": "What is your return policy?",
+        "messages": [HumanMessage(content="What is your return policy?")]
     }
 
     result = asyncio.run(agent.general_faq_fuzz_match_node(state))
@@ -86,7 +86,7 @@ def test_general_faq_fuzz_match_node_returns_chat_message():
 def test_general_faq_fuzz_match_node_returns_issue_not_resolved():
     agent = CustomerSupportAgent(checkpointer=None, store=None)
     state = {
-        "general_inquiry": "asdkjaslkdj not a real question?",
+        "messages": [HumanMessage(content="asdkjaslkdj not a real question?")]
     }
 
     result = asyncio.run(agent.general_faq_fuzz_match_node(state))
@@ -158,7 +158,6 @@ def test_api_general_support_thread_accumulates_and_summarizes(auth_client):
     assert messages_after_r2[0].content == "How long does delivery take?"
     assert "takes 3 to 5 business days" in messages_after_r2[1].content
     assert state_after_r2.values["summary"]
-    assert state_after_r2.values["general_inquiry"] == "How long does delivery take?"
 
 def _run_order_init_fresh_inquiry(agent: CustomerSupportAgent, state: dict) -> dict:
     """order_init_chat_node was split into retrieve_target_order_node (prep) and
@@ -433,8 +432,8 @@ def test_faq_llm_match_with_fake_llm_high_confidence():
             return {"parsed": FAQMatchResult(question=question, answer=answer, confidence_score=1.0)}
     
     agent = CustomerSupportAgent(checkpointer=None, store=None)
-    agent.general_llm_for_faq_match_result = _FakeFaqMatchLLM()
-    result = asyncio.run(agent.general_faq_llm_match_node({"general_inquiry": question, "messages": [HumanMessage(content=question)]}))
+    agent.general_faq_llm = _FakeFaqMatchLLM()
+    result = asyncio.run(agent.general_faq_llm_match_node({"messages": [HumanMessage(content=question)]}))
     assert result["general_issue_resolved"] is True
     assert result["response"] == answer
     assert isinstance(result["messages"][-1], AIMessage)
@@ -452,10 +451,10 @@ def test_faq_llm_match_with_fake_llm_low_confidence():
             return {"parsed": FAQMatchResult(question=question, answer=answer, confidence_score=0.0)}
     
     agent = CustomerSupportAgent(checkpointer=None, store=None)
-    agent.general_llm_for_faq_match_result = _FakeFaqMatchLLM()
-    result = asyncio.run(agent.general_faq_llm_match_node({"general_inquiry": question, "messages": [HumanMessage(content=question)]}))
+    agent.general_faq_llm = _FakeFaqMatchLLM()
+    result = asyncio.run(agent.general_faq_llm_match_node({"messages": [HumanMessage(content=question)]}))
 
-    assert result["general_issue_resolved"] is True
+    assert result["general_issue_escalated"] is True
     assert ESCALATE_MESSAGE in result["response"]
     assert result.get("escalation_reason") == f"{ESCALATE_REASON_FAQ}: {question}"
     assert isinstance(result["messages"][-1], ChatMessage)

@@ -69,14 +69,15 @@ def _flow(text: str) -> str:
     `whitespace-pre-wrap`, which would otherwise show those indents literally)."""
     return " ".join(text.split())
 
-def split_latest_human_message(messages: list) -> tuple[HumanMessage, str]:
+def split_latest_human_message(messages: list, ignore_other_messages: bool = False) -> tuple[HumanMessage, str]:
     """Split the conversation for a chat node's LLM call: the customer's latest HumanMessage (found by type, not
     assumed to be messages[-1]) is sent as its own message after the SystemMessage, and the rest is rendered as the
     "recent conversations" bullet list for the system prompt. Keeping the per-turn question out of the system prompt
     also helps the static part of the prompt reach OpenAI's prompt cache."""
     latest_idx = next((i for i in range(len(messages) - 1, -1, -1) if isinstance(messages[i], HumanMessage)), None)
     latest_human = messages[latest_idx] if latest_idx is not None else HumanMessage(content="")
-    recent_conversations = "\n".join(f"- {m.content}" for i, m in enumerate(messages) if i != latest_idx)
+
+    recent_conversations = "\n".join(f"- {m.content}" for i, m in enumerate(messages) if i != latest_idx) if not ignore_other_messages else ""
     return latest_human, recent_conversations
 
 
@@ -111,9 +112,6 @@ class CustomerSupportAgent:
         # I can override model and provider to use overrides if needed
         self.summarize_llm = get_llm(stream_usage=True) # To ensure that provider will return `usage_metadata` in its response
        
-        # For LLM with structured_output, it  normally only return `parsed`` one which is the structured output. In order to return 
-        # `usage_metadata`, we need to have include_raw=True. result["parsed"].usage_metadata to access it. LangFuse can tell to parse correctly w or w/o 
-        self.general_llm_for_faq_match_result = get_llm(stream_usage=True).with_structured_output(FAQMatchResult, include_raw=True, method="json_schema", strict=True)
         self.faq_context = "\n".join([f"- 'question': {key}, 'answer': {val} " for key, val in faq_dict.items()])
         # The two free-form chat nodes (order_continue_chat_node, return_refund_chat_node) follow many
         # competing rules in one prompt and are the most model-sensitive (CSA-18 harness), so they use a
@@ -124,10 +122,14 @@ class CustomerSupportAgent:
         # the parser after it takes ~10 ms), and structured calls are no slower than plain ones. Compare models' latency
         # with the LLM harness (latency columns next to cost); timeout/ retries are set in get_llm.
         self.chat_node_llm = get_llm(model=os.getenv("CHAT_NODE_MODEL", DEFAULT_CHAT_NODE_MODEL), temperature=0.0, stream_usage=True) if require_stronge_chat_model else get_llm(temperature=0.0, stream_usage=True)
+        # For LLM with structured_output, it  normally only return `parsed`` one which is the structured output. In order to return 
+        # `usage_metadata`, we need to have include_raw=True. result["parsed"].usage_metadata to access it. LangFuse can tell to parse correctly w or w/o 
         self.order_llm_for_inquiry_chat = self.chat_node_llm.with_structured_output(OrderStructuredOutput, include_raw=True, method="json_schema", strict=True)
         # Classification, not conversation — low temperature for consistency across near-identical inputs.
         self.order_llm_for_revisit_eval = get_llm(temperature=0.0, stream_usage=True).with_structured_output(OrderRevisitEval, include_raw=True, method="json_schema", strict=True)
         self.return_refund_llm = self.chat_node_llm.with_structured_output(ReturnRefundStructuredOutput, include_raw=True, method="json_schema", strict=True)
+        self.general_faq_llm = self.chat_node_llm.with_structured_output(FAQMatchResult, include_raw=True, method="json_schema", strict=True)
+
 
         
     ###############################################
@@ -138,9 +140,7 @@ class CustomerSupportAgent:
     # will be in 'summary'.
     # I did not realize that GraphState and StateSnapshot share the same meomry space
     # RemoveMessage will affect GraphState and StateSnapshot outputs.  Externally, we don't need to access GraphState
-    # We can just access StateSnapshot. 'messages' of GraphState will be StateSnapshot.values["messages"]
-    # and 'general_inquiry' of GraphState will be StateSnapshot.values["general_inquiry"] 
-    # Borrow from https://pub.towardsai.net/your-first-real-langgraph-project-ac5eb00f923a.  Thanks              
+    # We can just access StateSnapshot. 'messages' of GraphState will be StateSnapshot.values["messages"]             
     async def summarize_node(self, state: CustomerSupportState, config: RunnableConfig) -> dict[str, Any]:
         """Compresses the full message history into a short summary, then deletes old
         raw messages. Callers route here via `_should_summarize` (message count past
@@ -210,7 +210,8 @@ class CustomerSupportAgent:
     # However, ToolMessage content is always string.  I don't like to convert BaseModel to str then 
     # convert str to BaseModel back and forth.  I want it to return a BaseModel as it is
     async def general_faq_fuzz_match_node(self, state: CustomerSupportState) -> dict[str, Any]:
-        result: FAQMatchResult = find_closest_faq(state["general_inquiry"])
+        human_message, _ = split_latest_human_message(state["messages"])  # general inquiry is always in 
+        result: FAQMatchResult = find_closest_faq(human_message.content)
         if result and result.confidence_score >= FAQ_MATCH_THRESHOLD:
             response = result.answer
             # Originally I want to use ToolMessage but that requires tool-call_id which will link back to AIMessage.
@@ -240,8 +241,9 @@ class CustomerSupportAgent:
         IMPORTANT: confidence_score is 0.0 - 1.0 and the passing score is 0.80.
         """
         system_msg = SystemMessage(content=SYSTEM_PROMPT)
+        human_message, _ = split_latest_human_message(state["messages"])
         # The question goes in as its own HumanMessage (not in SYSTEM_PROMPT) so the static prefix can hit the prompt cache.
-        result = await self.general_llm_for_faq_match_result.ainvoke([system_msg, HumanMessage(content=state["general_inquiry"])])
+        result = await self.general_faq_llm.ainvoke([system_msg, human_message])
         faq_output: FAQMatchResult = result["parsed"]
         if faq_output and faq_output.confidence_score >= FAQ_MATCH_THRESHOLD:
             response = faq_output.answer
@@ -261,8 +263,8 @@ class CustomerSupportAgent:
             return {
                     "messages": [message],
                     "response": response,
-                    "escalation_reason": f"{ESCALATE_REASON_FAQ}: {state["general_inquiry"]}",
-                    "general_issue_resolved": True,
+                    "escalation_reason": f"{ESCALATE_REASON_FAQ}: {human_message.content}",
+                    "general_issue_escalated": True,
             }
 
 
