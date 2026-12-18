@@ -10,13 +10,13 @@ import itertools
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
-
+from workflows.customer_support import ESCALATE_REASON_FAQ, ESCALATE_MESSAGE 
 from langchain_core.messages import AIMessage, HumanMessage
 
 from models.customer_support_model import (
     CustomerContext,
     Order, OrderItem, OrderRefundStatus, ReturnRefundInitialDecision, Customer, RefundRequest, ReturnedOrder,
-    ReturnedOrderItem,
+    ReturnedOrderItem, ESCALATE_REASON,
 )
 from tests.llm_harness.harness import Case
 
@@ -291,7 +291,8 @@ ORDER_CONTINUE_CASES: list[Case] = [
         must_contain=[("approved",)], must_not_contain=["cannot check", "can't check"], expect={"order_issue_escalated": False}),
     _oc("OC-16", "delivered, a request exists and the customer wants to return the other items: escalate to a human, do not point to the disabled button",
         status="delivered", revisit=False, question="I would also like to return the other item of this order.", rr_status="auto_approve",
-        must_not_contain=["press the 'like to exchange", "click the 'like to exchange"], expect={"order_issue_escalated": True}),
+        must_not_contain=["press the 'like to exchange", "click the 'like to exchange"], 
+        expect={"order_issue_escalated": True, "escalation_reason": ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value}),
     # the `cancel` action did not to go to detect node and it go straight to the order_continue_node
     _oc("OC-17", "delivered + revisit because the order has a pending request, opening message: remind to close it, no escalation, no 'Is everything O.K.?' script",
         status="delivered", revisit=True, question=f"Order inquiry: {ORDER_ID}", rr_status="pending", turns=0, prior_topic="other",
@@ -301,13 +302,17 @@ ORDER_CONTINUE_CASES: list[Case] = [
     # order_is_revisit stays False: same opening message as OC-17 but revisit=False
     _oc("OC-18", "delivered, revisit=False (routed by order_has_refund_request), opening message, pending request: remind to close it, no escalation, no 'Is everything O.K.?' script",
         status="delivered", revisit=False, question=f"Order inquiry: {ORDER_ID}", rr_status="pending", turns=0,
-        must_contain=[("process the request", "i like to chat", "human review")],
+        must_contain=[("process the request", "i like to chat", "cancel")],
         must_not_contain=["is everything o.k", "contact a customer-support"], expect={"order_issue_escalated": False}),
     # CSA-33: the pending fact offers 'Cancel' as the third way to close the request
     _oc("OC-19", "delivered, the order's refund request is pending, the customer asks how to drop it: point to 'Cancel', do not escalate",
         status="delivered", revisit=False, question="I changed my mind, I don't want to return it any more. What do I do?", rr_status="pending",
         must_contain=["cancel"],
         must_not_contain=["contact a customer-support", "cancel your order"], expect={"order_issue_escalated": False}),
+    _oc("OC-20", "delivered, a request exists, however, request is in 'pending' status, the customer wants to return the other items: DO NOT escalate to a human, do not point to the disabled button",
+            status="delivered", revisit=False, question="I would also like to return the other item of this order.", rr_status="pending",
+            must_contain=[("process the request", "I like to chat", "cancel")], expect={"order_issue_escalated": False}),
+            
 ]
 
 
@@ -362,20 +367,62 @@ def build_faq_state(*, question) -> dict:
 def _faq(case_id, description, *, question, **case_kwargs) -> Case:
     return Case(
         id=case_id, description=description,
-        build_state=lambda: build_faq_state(question),
+        build_state=lambda: build_faq_state(question= question),
         **case_kwargs
     )
+
+OFF_TOPIC_Q1 = "Do you have any store in Los Angeles? If yes, can I return the item to one of your stores?"
+OFF_TOPIC_Q2 = "Do you have the phone number for customer service? I want to talk to a human representative please."
 
 FAQ_MATCH_CASES: list[Case] = [
     _faq("FAQ-1", "Track order: question matches FAQ -> resolved, no escalation",
          question="How do I track my order?", 
-         expect={"general_issue_resolved": True, "general_issue_escalated": False}),
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("tracking number", "confirmation email")]),
     _faq("FAQ-2", "Cancel order: paraphrased FAQ -> resolved, no escalation",
-         question="Can I cancel my order if it has already shipped?", 
-         expect={"general_issue_resolved": True, "general_issue_escalated": False}),
+         question="Can I cancel my order if it has been shipped?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["cannot cancel"]),
     _faq("FAQ-3", "Return policy in general matches FAQ -> resolved, no escalation",
-         question="What is your return policy?", expect={"general_issue_resolved": True, "general_issue_escalated": False}),
-    _faq("FAQ-4", "Return policy: pass return window -> resolved, no escalation",
+         question="What is your return policy?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("35 days", "unused items", "receipt", "proof of purchase")]),
+    _faq("FAQ-4", "Return policy: miss return window -> resolved, no escalation",
          question="What happens if I miss the return window?", 
-         expect={"general_issue_resolved": True, "general_issue_escalated": False}),
-    ]
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("no", "cannot")]),
+    _faq("FAQ-5", "Exchange or return: a different color -> resolved, no escalation",
+         question="Should I exchange or return if I want a different color?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["exchange"]), 
+    _faq("FAQ-6", "Any fee for returns -> resolved, no escalation",
+         question="Do you charge any fee for returns?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("no", "not charging")]),
+    _faq("FAQ-7", "How to start an exchange -> resolved, no escalation",
+         question="I want to exchange an item, where should I start?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["e-shopping.com"]),
+    _faq("FAQ-8", "Pay for shipping label for the return? -> resolved, no escalation",
+         question="Do you cover the return shipping label?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("not cover", "not pay")]),
+    _faq("FAQ-9", "Off-topic: physical store to return to? -> escalated",
+         question=OFF_TOPIC_Q1, 
+         expect={"general_issue_resolved": False, "general_issue_escalated": True, 
+                 "escalation_reason": f"{ESCALATE_REASON_FAQ}: {OFF_TOPIC_Q1}"}, 
+         must_contain=[ESCALATE_MESSAGE]),
+    _faq("FAQ-10", "Off-topic: return via e-shopping.com? -> escalated",
+             question=OFF_TOPIC_Q2, 
+             expect={"general_issue_resolved": False, "general_issue_escalated": True, 
+                     "escalation_reason": f"{ESCALATE_REASON_FAQ}: {OFF_TOPIC_Q2}"}, 
+             must_contain=[ESCALATE_MESSAGE]),
+    _faq("FAQ-11", "What item cannot I return? -> resolved, no escalation",
+                 question="I order a final sale item, can I return it?", 
+                 expect={"general_issue_resolved": True, "general_issue_escalated": False},
+                 must_contain=["cannot"]),
+    _faq("FAQ-12", "When will get my refund? -> resolved, no escalation",
+                     question="How long will I get my refund after returning an item?", 
+                     expect={"general_issue_resolved": True, "general_issue_escalated": False},
+                     must_contain=["3 to 5 business days"]),                                    
+]

@@ -57,7 +57,7 @@ FAQs = {
         
         "When will I get my refund?": "Refunds usually take 3 to 5 business days after we get the item back.",
 
-        "Are returns free?": "We are not charging any re-stocking fees. However, you will return at your own expense unless for defective, damaged or wrong items. "
+        "Are returns free?": "We are not charging any re-stocking fees. However, we do not cover the return shipping label unless for defective, damaged or wrong items. "
         "We do cover the return shipping label if you exchange instead."
     },
     "Orders and Payment": {
@@ -100,7 +100,7 @@ We are not charging any re-stocking fees. However, you will return at your own e
 
 5. How do I start a return?
 To initiate a return, you can contact our customer support web site. You'll need your the email address to login and start the process.
-dWe o not encourage to split return for refund requests for an order unless absolutely necessary.  In such cases, you have to contact our customer support representative for the second return for refund request.
+We do not encourage to split return for refund requests for an order unless absolutely necessary.  In such cases, you have to contact our customer support representative for the second return for refund request.
 
 
 If your return is accepted, We will email you instructions on how and where to send your package.

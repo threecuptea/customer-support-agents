@@ -244,6 +244,7 @@ class CustomerSupportAgent:
         human_message, _ = split_latest_human_message(state["messages"])
         # The question goes in as its own HumanMessage (not in SYSTEM_PROMPT) so the static prefix can hit the prompt cache.
         result = await self.general_faq_llm.ainvoke([system_msg, human_message])
+        log_cache_usage("general_faq_llm_match_node", result)
         faq_output: FAQMatchResult = result["parsed"]
         if faq_output and faq_output.confidence_score >= FAQ_MATCH_THRESHOLD:
             response = faq_output.answer

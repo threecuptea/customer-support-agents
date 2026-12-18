@@ -71,7 +71,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
       },
       {
         "question": "Are returns free?",
-        "answer": "We are not charging any re-stocking fees. However, you will return at your own expense unless for defective, damaged or wrong items. We do cover the return shipping label if you exchange instead."
+        "answer": "We are not charging any re-stocking fees. However, we do not cover the return shipping label unless for defective, damaged or wrong items. We do cover the return shipping label if you exchange instead."
       }
     ]
   },

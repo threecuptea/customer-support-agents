@@ -73,7 +73,7 @@ SITUATION_TEXT: dict[OrderSituation, str] = {
     OrderSituation.LOST_SHIPMENT_FOLLOWUP: (
         "The customer is revisiting this order about a lost shipment (it shows as delivered but never arrived) and we have already asked whether "
         "he/ she found it and needs our help. Unless the customer's latest message is about something else: if the customer says the package is still missing and wants our help, set `escalate` to True and "
-        "`escalate_reason` to HELP_LOST_SHIPMENT. If the customer found the package, say so warmly and ask whether we can help with anything else. "
+        "`escalation_reason` to HELP_LOST_SHIPMENT. If the customer found the package, say so warmly and ask whether we can help with anything else. "
         "Otherwise keep helping with the search steps (tracking-photo, porch, neighbours). Never repeat the same question."
     ),
     OrderSituation.PENDING_CANCEL_FIRST_REVISIT: (
@@ -84,13 +84,13 @@ SITUATION_TEXT: dict[OrderSituation, str] = {
     ),
     OrderSituation.PENDING_CANCEL_FOLLOWUP: (
         "The customer is revisiting this pending order and we have already asked whether he/ she wants to cancel it. Unless the customer's latest message is about "
-        "something else: if the customer says he/ she wants to cancel, set `escalate` to True and `escalate_reason` to HELP_CANCEL_ORDER. If not, tell him/ her the order should be fulfilled "
+        "something else: if the customer says he/ she wants to cancel, set `escalate` to True and `escalation_reason` to HELP_CANCEL_ORDER. If not, tell him/ her the order should be fulfilled "
         "no later than {deadline} and ask whether we can help with anything else."
     ),
     OrderSituation.PENDING: (
         "The order is 'pending'. Tell the customer it should be fulfilled no later than {deadline} (within 7 days) and that he/ she can always call "
         "back by then to cancel. Do NOT offer to cancel and do NOT escalate unless the customer asks to cancel the order now; in that case set "
-        "`escalate` to True and `escalate_reason` to HELP_CANCEL_ORDER."
+        "`escalate` to True and `escalation_reason` to HELP_CANCEL_ORDER."
     ),
     OrderSituation.IN_TRANSIT: (
         "The order is in 'transit'. Ask the customer to track its whereabouts with the UPS tracking number {tracking}. Do not escalate."
@@ -103,7 +103,7 @@ SITUATION_TEXT: dict[OrderSituation, str] = {
         "neighbours. Let him/ her know to revisit us after exhausting those searches. Do not escalate at this point."
     ),
     OrderSituation.DEFAULT: (
-        "No special situation applies. Answer from the order details. If you cannot answer, set `escalate` to True and `escalate_reason` to "
+        "No special situation applies. Answer from the order details. If you cannot answer, set `escalate` to True and `escalation_reason` to "
         "HELP_ANSWER_ORDER_INQUIRY."
     ),
 }
@@ -118,7 +118,7 @@ ALWAYS_ON_TEXT = (
     "Questions about the status or the result of this order's return/ refund request are answered ONLY from the REFUND REQUEST FACTS section, "
     "when it is present; when it is absent, no return/ refund request exists for this order. Never guess a status that is not in that section. "
     "If the conversation reaches a scenario you do not cover or you do not know the answer, set `escalate` to True "
-    "and `escalate_reason` to HELP_ANSWER_ORDER_INQUIRY. You can wrap up by saying 'Can I help you with anything else?' when the conversation seems to be at its end. "
+    "and `escalation_reason` to HELP_ANSWER_ORDER_INQUIRY. You can wrap up by saying 'Can I help you with anything else?' when the conversation seems to be at its end. "
     "When the customer replies with an ending signal, set `order_issue_resolved` to True. "
     "DO NOT REPEAT the same response. "
     # CSA-27: reply time grows with output length (~60 output tokens/s on every model we measured), so keep replies short.
@@ -183,7 +183,9 @@ _REFUND_STATUS_FACTS = {
     "pending": ("The return request is in 'pending' status and requires the customer's attention: press 'Process the request' to "
                 "process it, 'I like to chat' to ask for a human review, or 'Cancel' to cancel the return request (all three are on "
                 "the return screen, opened with 'Resume return request'). Name these buttons exactly as quoted. Include this reminder "
-                "in EVERY reply while the request is pending, also when the customer's message is only the opening 'Order inquiry: ...' line."),
+                "in EVERY reply while the request is pending, also when the customer's message is only the opening 'Order inquiry: ...' line."
+                "If the customer wants to return OTHER items of this order, tell the customer that he/ she need to wait until this request is closed first. DO NOT escalate"
+                ),
     "wait_for_manual_review": "The return request is currently under human review.",
     "auto_approve": "The return request was approved automatically by the agent.",
     "auto_reject": "The return request was rejected automatically by the agent.",
@@ -209,7 +211,7 @@ def render_refund_request_facts(refund_requests: list[RefundRequest]) -> str:
         "The Return Card on screen shows the request's details (items, estimated refund, decision, reason): do not repeat them and "
         "keep the answer short, but a pending request's button reminder above is never left out. "
         "Because a request exists, do NOT tell the customer to press 'Like to Exchange or Return for Refund' (it is disabled for this order). "
-        "Answer questions about the request itself from the facts above and do NOT escalate them. ONLY when the customer asks to return OTHER items of "
-        "this order (a further return), set `escalate` to True and `escalate_reason` to HELP_NEW_RETURN_REFUND_REQUEST: further returns of this order are "
+        "Answer questions about the request itself from the facts above and do NOT escalate them. ONLY when the request is not in 'pending' status and the customer asks to return OTHER items of "
+        f"this order (a further return), set `escalate` to True and `escalation_reason` to {ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value}: further returns of this order are "
         "handled by a customer-support representative once the current request is closed (processed).")
     return "\n".join(lines)

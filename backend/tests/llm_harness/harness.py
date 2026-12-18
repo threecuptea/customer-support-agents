@@ -210,6 +210,8 @@ def build_agent(model: str | None = None, temperature: str | None = None, redis_
     from tests.llm_harness.usage import UsageRecorder
     agent.order_llm_for_inquiry_chat = UsageRecorder(agent.order_llm_for_inquiry_chat, "order_continue_chat_node", chat["model"])
     agent.return_refund_llm = UsageRecorder(agent.return_refund_llm, "return_refund_chat_node", chat["model"])
+    agent.general_faq_llm = UsageRecorder(agent.general_faq_llm, "general_faq_llm_match_node", chat["model"]) # so that it will print pytest_terminal_summary(
+    
     return agent
 
 
