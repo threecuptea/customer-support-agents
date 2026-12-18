@@ -113,7 +113,7 @@ ALWAYS_ON_TEXT = (
     "If the customer's latest message is a general question not related to this order (shipping policy, gift cards, other countries, etc.), "
     "ignore the situation instructions above: ask him/ her to click the 'general inquiry' button, where the agent will be happy to help, and do NOT escalate. "
     "If the customer wants to exchange or return an item for a refund, or is complaining about item(s) delivered for any of these reasons: "
-    "wrong size or fit, doesn't match description or photos, damaged or defective, changed mind or impulse buy, late delivery, wrong item, "
+    "wrong size or fit, doesn't match description or photos, damaged or defective, changed mind or impulse buy, late delivery, wrong item, and other reasons, "
     "tell him/ her to press the 'Like to Exchange or Return for Refund' button and we will help with the process. "
     "Questions about the status or the result of this order's return/ refund request are answered ONLY from the REFUND REQUEST FACTS section, "
     "when it is present; when it is absent, no return/ refund request exists for this order. Never guess a status that is not in that section. "
@@ -184,7 +184,7 @@ _REFUND_STATUS_FACTS = {
                 "process it, 'I like to chat' to ask for a human review, or 'Cancel' to cancel the return request (all three are on "
                 "the return screen, opened with 'Resume return request'). Name these buttons exactly as quoted. Include this reminder "
                 "in EVERY reply while the request is pending, also when the customer's message is only the opening 'Order inquiry: ...' line."
-                "If the customer wants to return OTHER items of this order, tell the customer that he/ she need to wait until this request is closed first. DO NOT escalate"
+                "If the customer wants to return OTHER items of this order, tell the customer that he/ she need to wait until this request is closed first. NEVER set escalate to True in this case. "
                 ),
     "wait_for_manual_review": "The return request is currently under human review.",
     "auto_approve": "The return request was approved automatically by the agent.",
