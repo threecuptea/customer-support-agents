@@ -176,6 +176,9 @@ def escalation_allowed(reason: ESCALATE_REASON | None, situation: OrderSituation
         return status == "delivered"
     return True
 
+OTHER_ITEM_ESCALATION = ("If the customer asks to return OTHER items of "
+f"this order (a further return), set `escalate` to True and `escalation_reason` to {ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value}: "
+"further returns of this order are handled by a customer-support representative. ")
 
 # One short line per status (PR review, CSA-33). The Return Card on the screen is the focus: it shows the status,
 # items, estimated refund, decided by/ date and reason, so none of them is repeated here.
@@ -183,15 +186,15 @@ _REFUND_STATUS_FACTS = {
     "pending": ("The return request is in 'pending' status and requires the customer's attention: press 'Process the request' to "
                 "process it, 'I like to chat' to ask for a human review, or 'Cancel' to cancel the return request (all three are on "
                 "the return screen, opened with 'Resume return request'). Name these buttons exactly as quoted. Include this reminder "
-                "in EVERY reply while the request is pending, also when the customer's message is only the opening 'Order inquiry: ...' line."
-                "If the customer wants to return OTHER items of this order, tell the customer that he/ she need to wait until this request is closed first. NEVER set escalate to True in this case. "
+                "in EVERY reply while the request is pending, also when the customer's message is only the opening 'Order inquiry: ...' line. "
+                "If the customer wants to return OTHER items of this order, tell the customer that he/ she needs to wait until this request is closed first. NEVER set `escalate` to True. "
                 ),
-    "wait_for_manual_review": "The return request is currently under human review.",
-    "auto_approve": "The return request was approved automatically by the agent.",
-    "auto_reject": "The return request was rejected automatically by the agent.",
-    "manual_approve": "The return request was approved by a human reviewer.",
-    "manual_reject": "The return request was rejected by a human reviewer.",
-    "manual_flag": "The return request was flagged by a human reviewer for follow-up.",
+    "wait_for_manual_review": f"{OTHER_ITEM_ESCALATION} else says the return request is currently under human review.",
+    "auto_approve": f"{OTHER_ITEM_ESCALATION} else says the return request was approved automatically by the agent.",
+    "auto_reject": f"{OTHER_ITEM_ESCALATION} else says the return request was rejected automatically by the agent.",
+    "manual_approve": f"{OTHER_ITEM_ESCALATION} else says the return request was approved by a human reviewer.",
+    "manual_reject": f"{OTHER_ITEM_ESCALATION} else says the return request was rejected by a human reviewer.",
+    "manual_flag": f"{OTHER_ITEM_ESCALATION} else says the return request was flagged by a human reviewer for follow-up.",
 }
 
 
@@ -211,7 +214,5 @@ def render_refund_request_facts(refund_requests: list[RefundRequest]) -> str:
         "The Return Card on screen shows the request's details (items, estimated refund, decision, reason): do not repeat them and "
         "keep the answer short, but a pending request's button reminder above is never left out. "
         "Because a request exists, do NOT tell the customer to press 'Like to Exchange or Return for Refund' (it is disabled for this order). "
-        "Answer questions about the request itself from the facts above and do NOT escalate them. ONLY when the request is not in 'pending' status and the customer asks to return OTHER items of "
-        f"this order (a further return), set `escalate` to True and `escalation_reason` to {ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value}: further returns of this order are "
-        "handled by a customer-support representative once the current request is closed (processed).")
+        "Answer questions about the request itself from the facts above ")
     return "\n".join(lines)
