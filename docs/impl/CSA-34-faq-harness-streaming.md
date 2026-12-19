@@ -10,7 +10,8 @@ add ChatStreamSpec for general faq, modify workflows/reply_stream.py to get stre
 
 
 ## Implementation
-  
+- `general_faq_llm` is one of chat_node_llm now
+- I added `general_issue_escalated` flag to `CustomerSupportState`. We will set `general_issue_escalated` instead of `general_issue_resolved` to True when LLM fails to generate an output with confidence_score >= .80 and triggers escalation. I also removed `general_inquiry` from `CustomerSupportState` since `general_inquiry` is the the content of HumanMessage anyway.
 - I added `build_general_faq_state`, `_faq` Case and `FAQ_MATCH_CASES`: list[Case] to  tests/llm_harness/cases.py. I draw most cases either from exact FAQ questions, paraphrases, return-policy questions (the prompt includes RETURN_POLICY), and off-topic questions as suggested. Paraphrases or drawing questions from answers themselves account for the majority of questions. I tried to ask real-world questions like 'Do you have any store in Los Angeles? If yes, can I return the item to one of your stores?', 'What happens if I miss the return window? Can I still return the item?', or 'Do you cover the return shipping label?' etc.
 - I added `test_general_faq_llm_match_node` with `FAQ_MATCH_CASES` to tests/test_llm_chat_nodes.py.  I ran with `LLM_MODEL=gpt-4o-mini LLM_TRIALS=5 RUN_LLM_TESTS=1 uv run pytest -m llm -s` to start.  It missed `general_faq_llm_match_node` line in the `real-LLM token usage and cost (chat nodes)` terminal output. 
 - I understands that there is pytest built-in `pytest_terminal_summary` in tests/conftest.py.  It will print `if USAGE.calls` has contents. `UsageRecorder` is the brilliant llm wrapper.  Its `ainvoke` wraps around `llm.ainvoke` , records start time, and end time of `llm.ainvoke` to calculate the latency.  It also parse the `raw` result from `llm.ainvoke` call, then retrieve input_tokens count, input cached count and output_tokens count.  Its `ainvoke` call will append to `USAGE.calls`.  It looks like one call, and one `UsageRecorder` per node.  That's what's I want.  `build_agent` in tests/llm_harness/harness.py is responsible to swap the llm in a chat node with `UsageRecorder` wrapper.  I added the following line to `build_agent` to add `general_faq_llm_match_node` line to terminal summary.
@@ -46,6 +47,5 @@ agent.general_faq_llm = UsageRecorder(agent.general_faq_llm, "general_faq_llm_ma
   FAILED tests/test_llm_chat_nodes.py::test_return_refund_chat_node[RR-8] - Failed: RR-8 passed 12/20 (need 80%):
 
 - I skip `test_return_refund_chat_node_hits_the_prompt_cache` in tests/test_llm_chat_nodes.py.  As we know prompt caching is the best effort.  Prompt caching hit rate varies by models too (gpt-4o-mini has higher ratee but gpt-4.1-mini has lower rate)
-- `general_faq_llm` is one of chat_node_llm now.
 - I added `test_general_faq_static_prompt_reaches_openai_cache_minimum` and `test_general_faq_static_prefix_is_identical_across_questions`  to tests/test_prompt_caching.py
   
