@@ -276,7 +276,7 @@ ORDER_CONTINUE_CASES: list[Case] = [
         status="delivered", revisit=False, question="Do you ship to Canada?",
         must_contain=[("general inquiry", "general question")], expect={"order_issue_escalated": False}),
     _oc("OC-13", "delivered + revisit, customer found the shipment. He found the bike is too complicated to assembly, ask if he can return or exchange.",
-            status="delivered", revisit=True, question="I found it! Thanks. I have a different problem. The instructions are unclear and I cannot assembly my bike. I like to return or exchange it.", memory=LOST_MEMORY,
+            status="delivered", revisit=True, question="I found it! Thanks. I have a different problem. The instructions are unclear and I cannot assembly my bike. I like to return or exchange it for refund.", memory=LOST_MEMORY,
             turns=1, prior_topic="lost_shipment",
             recent_conversation=[AIMessage(content="Have you found your package yet, or do you need our help?")],
             must_contain=[("return", "exchange", "button")]),
@@ -289,12 +289,10 @@ ORDER_CONTINUE_CASES: list[Case] = [
     _oc("OC-15", "delivered, the refund request was approved by a reviewer: answer from the facts, do not escalate",
         status="delivered", revisit=False, question="Did my refund get approved?", rr_status="manual_approve",
         must_contain=[("approved",)], must_not_contain=["cannot check", "can't check"], expect={"order_issue_escalated": False}),
-    # If I add escalation_reason, it will always fail even before I tuned the prompt. It always return the fallback HELP_ANSWER_ORDER_INQUIRY instead of 
-    # ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value.  I exhausted all I can tune.    
-    _oc("OC-16", "delivered, a request exists and the customer wants to return the other items: escalate to a human, do not point to the disabled button",
+    _oc("OC-16", "delivered, a non-pending request exists and the customer wants to return the other items: escalate to a human, do not point to the disabled button",
         status="delivered", revisit=False, question="I would also like to return the other item of this order.", rr_status="auto_approve",
         must_not_contain=["press the 'like to exchange", "click the 'like to exchange"], 
-        expect={"order_issue_escalated": True}), #, "escalation_reason": ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value}), 
+        expect={"order_issue_escalated": True, "escalation_reason": f"{ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value} of order #{ORDER_ID}"}), 
     # the `cancel` action did not to go to detect node and it go straight to the order_continue_node
     _oc("OC-17", "delivered + revisit because the order has a pending request, opening message: remind to close it, no escalation, no 'Is everything O.K.?' script",
         status="delivered", revisit=True, question=f"Order inquiry: {ORDER_ID}", rr_status="pending", turns=0, prior_topic="other",
@@ -311,7 +309,7 @@ ORDER_CONTINUE_CASES: list[Case] = [
         status="delivered", revisit=False, question="I changed my mind, I don't want to return it any more. What do I do?", rr_status="pending",
         must_contain=["cancel"],
         must_not_contain=["contact a customer-support", "cancel your order"], expect={"order_issue_escalated": False}),
-    _oc("OC-20", "delivered, a request exists, however, request is in 'pending' status, the customer wants to return the other items: DO NOT escalate to a human, do not point to the disabled button",
+    _oc("OC-20", "delivered, a request exists, however, request is in 'pending' status, the customer wants to return the other items: DO NOT escalate to a human",
             status="delivered", revisit=False, question="I would also like to return the other item of this order.", rr_status="pending",
             expect={"order_issue_escalated": False}),
 ]
@@ -356,7 +354,7 @@ REVISIT_CASES: list[Case] = [
 
 # ---------------------------------------------------------------- general_faq_llm_match_node
 
-def build_faq_state(*, question) -> dict:
+def build_general_faq_state(*, question: str) -> dict:
     return {
         "messages": [HumanMessage(content=question)],
         "general_issue_escalated": False,
@@ -365,10 +363,10 @@ def build_faq_state(*, question) -> dict:
     }
 
 
-def _faq(case_id, description, *, question, **case_kwargs) -> Case:
+def _faq(case_id, description, *, question: str, **case_kwargs) -> Case:
     return Case(
         id=case_id, description=description,
-        build_state=lambda: build_faq_state(question= question),
+        build_state=lambda: build_general_faq_state(question= question),
         **case_kwargs
     )
 
@@ -389,7 +387,7 @@ FAQ_MATCH_CASES: list[Case] = [
          expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
          must_contain=[("35 days", "unused items", "receipt", "proof of purchase")]),
     _faq("FAQ-4", "Return policy: miss return window -> resolved, no escalation",
-         question="What happens if I miss the return window?", 
+         question="What happens if I miss the return window? Can I still return the item?",
          expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
          must_contain=[("no", "cannot")]),
     _faq("FAQ-5", "Exchange or return: a different color -> resolved, no escalation",

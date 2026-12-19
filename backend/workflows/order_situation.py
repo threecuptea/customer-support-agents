@@ -178,7 +178,7 @@ def escalation_allowed(reason: ESCALATE_REASON | None, situation: OrderSituation
 
 OTHER_ITEM_ESCALATION = ("If the customer asks to return OTHER items of "
 f"this order (a further return), set `escalate` to True and `escalation_reason` to {ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value}: "
-"further returns of this order are handled by a customer-support representative. ")
+"further returns of this order are handled by a customer-support representative")
 
 # One short line per status (PR review, CSA-33). The Return Card on the screen is the focus: it shows the status,
 # items, estimated refund, decided by/ date and reason, so none of them is repeated here.

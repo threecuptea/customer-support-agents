@@ -62,6 +62,18 @@ ROLE_AGENT = "assistant"
 DEFAULT_CHAT_NODE_MODEL = "gpt-4.1-mini"
 RETURN_REFUND_CANCELED_MESSAGE = "Your return request has been canceled. You can start a new return for this order at any time."
 
+faq_context = "\n".join([f"- 'question': {key}, 'answer': {val} " for key, val in faq_dict.items()])
+
+GENERAL_FAQ_STATIC_PROMPT = f"""
+        You are an intelligent customer-support agent to help match the customer question against FAQs
+        Here is FAQ context: {faq_context}.
+        Here is the full return policy {RETURN_POLICY}.  
+        Set `question` to the 'question' that is most similar to the customer's question among FAQ context.  
+        Set `answer` to the corresponding 'answer' of the above `question`.
+        Set `confidence_score` based upon your judgement. 
+        IMPORTANT: confidence_score is 0.0 - 1.0 and the passing score is 0.80.
+        """
+
 
 def _flow(text: str) -> str:
     """Collapse the newlines/indentation a multi-line triple-quoted string picks up from the
@@ -112,7 +124,6 @@ class CustomerSupportAgent:
         # I can override model and provider to use overrides if needed
         self.summarize_llm = get_llm(stream_usage=True) # To ensure that provider will return `usage_metadata` in its response
        
-        self.faq_context = "\n".join([f"- 'question': {key}, 'answer': {val} " for key, val in faq_dict.items()])
         # The two free-form chat nodes (order_continue_chat_node, return_refund_chat_node) follow many
         # competing rules in one prompt and are the most model-sensitive (CSA-18 harness), so they use a
         # stronger model than the rest. Override with CHAT_NODE_MODEL; read here, at construction time.
@@ -230,17 +241,8 @@ class CustomerSupportAgent:
             }
 
     async def general_faq_llm_match_node(self, state: CustomerSupportState) -> dict[str, Any]:
-        # The static SYSTEM_PROMPT (FAQs + RETURN_POLICY) is > 1,024 tokens, so OpenAI serves it from the prompt cache.
-        SYSTEM_PROMPT = f"""
-        You are an intelligent customer-support agent to help match the customer question against FAQs
-        Here is FAQ context: {self.faq_context}.
-        Here is the full return policy {RETURN_POLICY}.  
-        Set `question` to the 'question' that is most similar to the customer's question among FAQ context.  
-        Set `answer` to the corresponding 'answer' of the above `question`.
-        Set `confidence_score` based upon your judgement. 
-        IMPORTANT: confidence_score is 0.0 - 1.0 and the passing score is 0.80.
-        """
-        system_msg = SystemMessage(content=SYSTEM_PROMPT)
+        # The static prompt cache.
+        system_msg = SystemMessage(content=GENERAL_FAQ_STATIC_PROMPT)
         human_message, _ = split_latest_human_message(state["messages"])
         # The question goes in as its own HumanMessage (not in SYSTEM_PROMPT) so the static prefix can hit the prompt cache.
         result = await self.general_faq_llm.ainvoke([system_msg, human_message])
