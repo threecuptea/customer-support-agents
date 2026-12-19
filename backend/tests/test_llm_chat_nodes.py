@@ -73,7 +73,7 @@ def test_general_faq_llm_match_node(agent, case):
 
 
 # --- prompt caching against the real API (CSA-26) ------------------------------------------------------------
-@pytest.mark.skip(reason="It's the best effort. Sometimes it works and sometimes it doesn't.")
+@pytest.mark.xfail(reason="It's the best effort. In general, it works most of time for gpt-4o-mini but not for gpt-4.1-mini.", strict=False)
 def test_return_refund_chat_node_hits_the_prompt_cache():
     """Different customers/ situations share only the static SystemMessage (RETURN_REFUND_STATIC_PROMPT), which must
     be served from OpenAI's cache. (order_continue_chat_node's static prompt is below the 1,024-token minimum on purpose.)

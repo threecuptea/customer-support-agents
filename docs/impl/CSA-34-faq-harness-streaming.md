@@ -10,6 +10,7 @@ add ChatStreamSpec for general faq, modify workflows/reply_stream.py to get stre
 
 
 ## Implementation
+### Phase A
 - `general_faq_llm` is one of chat_node_llm now
 - I added `general_issue_escalated` flag to `CustomerSupportState`. We will set `general_issue_escalated` instead of `general_issue_resolved` to True when LLM fails to generate an output with confidence_score >= .80 and triggers escalation. I also removed `general_inquiry` from `CustomerSupportState` since `general_inquiry` is the the content of HumanMessage anyway.
 - I added `build_general_faq_state`, `_faq` Case and `FAQ_MATCH_CASES`: list[Case] to  tests/llm_harness/cases.py. I draw most cases either from exact FAQ questions, paraphrases, return-policy questions (the prompt includes RETURN_POLICY), and off-topic questions as suggested. Paraphrases or drawing questions from answers themselves account for the majority of questions. I tried to ask real-world questions like 'Do you have any store in Los Angeles? If yes, can I return the item to one of your stores?', 'What happens if I miss the return window? Can I still return the item?', or 'Do you cover the return shipping label?' etc.
@@ -28,24 +29,52 @@ agent.general_faq_llm = UsageRecorder(agent.general_faq_llm, "general_faq_llm_ma
   - For a while, there is a discrepancy between the actual 'Help handle a new return for refund request of order #12462' and expected 'Help handle a new return for refund request'. I thought the 'actual' comes from ESCALATE_REASON.HELP_ANSWER_ORDER_INQUIRY (the default) and 'expected' comes from ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST. I misread it. The 'actual' has exactly the same HELP_NEW_RETURN_REFUND_REQUEST prefix plus customizeed order number suffix.  Corrected it and get it passed.
   - `OC-20` got < 60% pass until I moved OTHER_ITEM_ESCALATION from the last part of `render_refund_request_facts` to embed it into each value section of `_REFUND_STATUS_FACTS` expect for the 'pending' status.  It have been working since then. That failed `test_facts_do_not_repeat_the_return_card` in tests/test_refund_request_facts.py.  Fixed it
   - `OC-13` sometimes has trouble to pass the success threshold against gpt-40-mini.  However, I did get the last round working and it seems to be stablized.
-  ```bash
-  ============================================================================== real-LLM token usage and cost (chat nodes) ===============================================================================
-  node                       model          calls   avg in avg cached hit rate cached % avg out     $/call   $ total  p50 s  p90 s  max s
-  general_faq_llm_match_node gpt-4o-mini-2024-07-18   240     1747       1622      98%      93%      58   0.000175    0.0421   1.71   2.25   7.37
-  order_continue_chat_node   gpt-4o-mini-2024-07-18   400     1089         12       1%       1%      55   0.000195    0.0782   1.83   5.35  33.07
-  return_refund_chat_node    gpt-4o-mini-2024-07-18   300     1797       1060      98%      59%      50   0.000220    0.0660   1.71   4.80  32.13
-  ======================================================================= 52 passed, 1 skipped, 288 deselected in 651.53s (0:10:51) =======================================================================
-  ```
   - `RR-8` (an old issue, "rejected, not processed, customer complains: offer review but do NOT set the flag yet) does not pass the success threshold aaginst gpt-4.1-min even before I did the minor tuning. What should we do?
-  ```bash
-  ============================================================================== real-LLM token usage and cost (chat nodes) ===============================================================================
-  node                       model          calls   avg in avg cached hit rate cached % avg out     $/call   $ total  p50 s  p90 s  max s
-  general_faq_llm_match_node gpt-4.1-mini-2025-04-14   240     1747       1498      98%      86%      56   0.000340    0.0816   1.39   2.25   8.37
-  order_continue_chat_node   gpt-4.1-mini-2025-04-14   400     1089          6       0%       1%      59   0.000528    0.2111   1.46   2.02  16.60
-  return_refund_chat_node    gpt-4.1-mini-2025-04-14   300     1797        343      25%      19%      63   0.000717    0.2152   1.46   1.97   3.09
-  ======================================================================================== short test summary info ========================================================================================
-  FAILED tests/test_llm_chat_nodes.py::test_return_refund_chat_node[RR-8] - Failed: RR-8 passed 12/20 (need 80%):
-
 - I skip `test_return_refund_chat_node_hits_the_prompt_cache` in tests/test_llm_chat_nodes.py.  As we know prompt caching is the best effort.  Prompt caching hit rate varies by models too (gpt-4o-mini has higher ratee but gpt-4.1-mini has lower rate)
 - I added `test_general_faq_static_prompt_reaches_openai_cache_minimum` and `test_general_faq_static_prefix_is_identical_across_questions`  to tests/test_prompt_caching.py
+#### Changes after post review
+- Stricter phrases for FAQ-4 and FAQ-6
+```python
+_faq("FAQ-4", "Return policy: miss return window -> resolved, no escalation",
+         question="What happens if I miss the return window? Can I still return the item?",
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["no", "extended 5 more days"],
+         must_not_contain=["yes"]),
+    _faq("FAQ-6", "Any fee for returns -> resolved, no escalation",
+         question="Do you charge any fee for returns?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("not charging any re-stocking fees")]),
+```
+- The facts rewording as suggested
+```python
+OTHER_ITEM_ESCALATION = ("If the customer asks to return OTHER items of "
+f"this order (a further return), set `escalate` to True and `escalation_reason` to '{ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value}': "
+"further returns of this order are handled by a customer-support representative.")
+
+_REFUND_STATUS_FACTS = {
+    "wait_for_manual_review": f"The return request is currently under human review. {OTHER_ITEM_ESCALATION}",
+  :
+lines.append(
+  :
+"Answer questions about the request itself from the facts above and do NOT escalate them.")
+```
+  - I removed 'and do NOT escalate them.' because I was afraid that 'and do NOT escalate them.' (I should keep the period of course) will override the escalation phrase in each _REFUND_STATUS_FACTS.
+It's fine as long as it works without a side effect.  I also reverted `test_facts_do_not_repeat_the_return_card` in tests/test_refund_request_facts.py
+- The prompt-cache test: xfail instead of skip:
+```python
+@pytest.mark.xfail(reason="It's the best effort. In general, it works most of time for gpt-4o-mini but not for gpt-4.1-mini.", strict=False)
+def test_return_refund_chat_node_hits_the_prompt_cache():
+
+```   
+- RR-8.  It is suggested:
+  1. Reword the question so it's clearly a complaint, for example "This is unfair. I only missed the deadline by one day." The ticket's own guidance is
+     to avoid cases near the boundary. If this passes at 80% or better on gpt-4.1-mini, the wording was the problem.
+  2. If a clear complaint still fails, move request_human_review_return_refund above response so the model decides before it writes. Streaming isn't
+     affected: RETURN_REFUND_CHAT_STREAM has no skip_if, so it only waits for one small boolean. Like any field reorder, rerun all the RR cases on
+     gpt-4o-mini and gpt-4.1-mini, because it can change other answers.
+  3. Only if neither works, mark RR-8 known_issue=True and write down why.
   
+Personally, I do think "I should get approved" is more like a complaint than a request. However, It works right aways once I removed it. Therefore, I did not proceed to No. 2: fields re-ordering and save a lot of works.
+- The Phase B baseline
+  Yes, I generated `csa34_before_gpt-4.1-mini.json` and `csa34_before_gpt-4o-mini.json` with `LLM_COST_OUT`. 
+
