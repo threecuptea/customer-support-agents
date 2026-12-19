@@ -47,5 +47,5 @@ agent.general_faq_llm = UsageRecorder(agent.general_faq_llm, "general_faq_llm_ma
 
 - I skip `test_return_refund_chat_node_hits_the_prompt_cache` in tests/test_llm_chat_nodes.py.  As we know prompt caching is the best effort.  Prompt caching hit rate varies by models too (gpt-4o-mini has higher ratee but gpt-4.1-mini has lower rate)
 - `general_faq_llm` is one of chat_node_llm now.
-- I added `test_general_faq_static_prompt_reaches_openai_cache_minimum` and `test_general_faq_static_prefix_is_identical_across_questions` 
+- I added `test_general_faq_static_prompt_reaches_openai_cache_minimum` and `test_general_faq_static_prefix_is_identical_across_questions`  to tests/test_prompt_caching.py
   
