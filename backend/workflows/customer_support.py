@@ -221,7 +221,7 @@ class CustomerSupportAgent:
     # However, ToolMessage content is always string.  I don't like to convert BaseModel to str then 
     # convert str to BaseModel back and forth.  I want it to return a BaseModel as it is
     async def general_faq_fuzz_match_node(self, state: CustomerSupportState) -> dict[str, Any]:
-        human_message, _ = split_latest_human_message(state["messages"])  # general inquiry is always in 
+        human_message, _ = split_latest_human_message(state["messages"], ignore_other_messages=True)  # general inquiry is always in
         result: FAQMatchResult = find_closest_faq(human_message.content)
         if result and result.confidence_score >= FAQ_MATCH_THRESHOLD:
             response = result.answer
@@ -241,7 +241,6 @@ class CustomerSupportAgent:
             }
 
     async def general_faq_llm_match_node(self, state: CustomerSupportState) -> dict[str, Any]:
-        # The static prompt cache.
         system_msg = SystemMessage(content=GENERAL_FAQ_STATIC_PROMPT)
         human_message, _ = split_latest_human_message(state["messages"])
         # The question goes in as its own HumanMessage (not in SYSTEM_PROMPT) so the static prefix can hit the prompt cache.

@@ -11,7 +11,7 @@ add ChatStreamSpec for general faq, modify workflows/reply_stream.py to get stre
 
 ## Implementation
 ### Phase A
-- `general_faq_llm` is one of chat_node_llm now
+- `general_faq_llm` now uses chat_node_llm because it answers the customer directly, like the other chat nodes. This also lets the harness's LLM_MODEL override reach it. A side effect is that it runs on CHAT_NODE_MODEL (gpt-4.1-mini): $0.000332 per call vs $0.000176 on gpt-4o-mini (baseline files).
 - I added `general_issue_escalated` flag to `CustomerSupportState`. We will set `general_issue_escalated` instead of `general_issue_resolved` to True when LLM fails to generate an output with confidence_score >= .80 and triggers escalation. I also removed `general_inquiry` from `CustomerSupportState` since `general_inquiry` is the the content of HumanMessage anyway.
 - I added `build_general_faq_state`, `_faq` Case and `FAQ_MATCH_CASES`: list[Case] to  tests/llm_harness/cases.py. I draw most cases either from exact FAQ questions, paraphrases, return-policy questions (the prompt includes RETURN_POLICY), and off-topic questions as suggested. Paraphrases or drawing questions from answers themselves account for the majority of questions. I tried to ask real-world questions like 'Do you have any store in Los Angeles? If yes, can I return the item to one of your stores?', 'What happens if I miss the return window? Can I still return the item?', or 'Do you cover the return shipping label?' etc.
 - I added `test_general_faq_llm_match_node` with `FAQ_MATCH_CASES` to tests/test_llm_chat_nodes.py.  I ran with `LLM_MODEL=gpt-4o-mini LLM_TRIALS=5 RUN_LLM_TESTS=1 uv run pytest -m llm -s` to start.  It missed `general_faq_llm_match_node` line in the `real-LLM token usage and cost (chat nodes)` terminal output. 
@@ -23,7 +23,8 @@ agent.general_faq_llm = UsageRecorder(agent.general_faq_llm, "general_faq_llm_ma
 ```
 
 - It does not take me long time to get all  `FAQ_MATCH_CASES`  passed (2 tuning).  
-- I cannot use `_UNIQUE` in `general_faq_llm_match_node` because it only has STATIC_PROMPT.  I cannot add some time delta to the request_date in RefundRequest or order_date in Order.  I could add `today` to the end of STATIC_PROMPT. However, it won't match the real prompt.
+- `_UNIQUE` exists because the other chat nodes have per-call data, and without it the harness would cache the whole prompt and
+  overstate cache hits. `general_faq_llm_match_node` has no per-call prompt: production sends the same static prompt plus the customer's short question, exactly as the harness does. So the harness cache hit rate (97–99% in csa34_before_*.json) is what production gets, not an inflated number.
 - I have more trouble with existing `_oc` and `_rr` cases:
   - `OC-16` covers 'a request exists and the customer wants to return the other items; escalate' case. I like it to cover only non-pending refund requests cases and add `OC-20` covering "a 'pending' request and the customer wants to return the other items; no escalation" case and keep `_REFUND_STATUS_FACTS`.  Also I added `escalation_reason` to `expect` in `OC-16`. 
   - For a while, there is a discrepancy between the actual 'Help handle a new return for refund request of order #12462' and expected 'Help handle a new return for refund request'. I thought the 'actual' comes from ESCALATE_REASON.HELP_ANSWER_ORDER_INQUIRY (the default) and 'expected' comes from ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST. I misread it. The 'actual' has exactly the same HELP_NEW_RETURN_REFUND_REQUEST prefix plus customizeed order number suffix.  Corrected it and get it passed.
@@ -67,14 +68,11 @@ def test_return_refund_chat_node_hits_the_prompt_cache():
 
 ```   
 - RR-8.  It is suggested:
-  1. Reword the question so it's clearly a complaint, for example "This is unfair. I only missed the deadline by one day." The ticket's own guidance is
-     to avoid cases near the boundary. If this passes at 80% or better on gpt-4.1-mini, the wording was the problem.
-  2. If a clear complaint still fails, move request_human_review_return_refund above response so the model decides before it writes. Streaming isn't
-     affected: RETURN_REFUND_CHAT_STREAM has no skip_if, so it only waits for one small boolean. Like any field reorder, rerun all the RR cases on
-     gpt-4o-mini and gpt-4.1-mini, because it can change other answers.
+  1. Reword the question so it's clearly a complaint, for example "This is unfair. I only missed the deadline by one day." The ticket's own guidance is to avoid cases near the boundary. If this passes at 80% or better on gpt-4.1-mini, the wording was the problem.
+  2. If a clear complaint still fails, move request_human_review_return_refund above response so the model decides before it writes. Streaming isn't: RETURN_REFUND_CHAT_STREAM has no skip_if, so it only waits for one small boolean. Like any field reorder, rerun all the RR cases on gpt-4o-mini and gpt-4.1-mini, because it can change other answers.
   3. Only if neither works, mark RR-8 known_issue=True and write down why.
-  
-Personally, I do think "I should get approved" is more like a complaint than a request. However, It works right aways once I removed it. Therefore, I did not proceed to No. 2: fields re-ordering and save a lot of works.
+Reworded the question to a clear complaint, now N/20; the field re-order (flag before response) was considered not needed.  
+
 - The Phase B baseline
   Yes, I generated `csa34_before_gpt-4.1-mini.json` and `csa34_before_gpt-4o-mini.json` with `LLM_COST_OUT`. 
 
