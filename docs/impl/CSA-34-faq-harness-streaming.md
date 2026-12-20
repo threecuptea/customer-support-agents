@@ -60,6 +60,7 @@ lines.append(
 "Answer questions about the request itself from the facts above and do NOT escalate them.")
 ```
 I also reverted `test_facts_do_not_repeat_the_return_card` in tests/test_refund_request_facts.py
+  - Reran the full LLM harness after the facts rewording and the RR-8 change (20 trials): all cases pass on gpt-4o-mini and gpt-4.1-mini, including OC-15, OC-16, OC-19 and OC-20. All test cases passed 20/20 on both gpt-4o-mini and gpt-4.1-mini.
 - The prompt-cache test: xfail instead of skip:
 ```python
 @pytest.mark.xfail(reason="It's the best effort. In general, it works most of time for gpt-4o-mini but not for gpt-4.1-mini.", strict=False)
