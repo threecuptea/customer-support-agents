@@ -13,7 +13,7 @@ add ChatStreamSpec for general faq, modify workflows/reply_stream.py to get stre
 ### Phase A
 - `general_faq_llm` now uses chat_node_llm because it answers the customer directly, like the other chat nodes. This also lets the harness's LLM_MODEL override reach it. A side effect is that it runs on CHAT_NODE_MODEL (gpt-4.1-mini): $0.000332 per call vs $0.000176 on gpt-4o-mini (baseline files).
 - I added `general_issue_escalated` flag to `CustomerSupportState`. We will set `general_issue_escalated` instead of `general_issue_resolved` to True when LLM fails to generate an output with confidence_score >= .80 and triggers escalation. I also removed `general_inquiry` from `CustomerSupportState` since `general_inquiry` is the the content of HumanMessage anyway.
-- I added `build_general_faq_state`, `_faq` Case and `FAQ_MATCH_CASES`: list[Case] to  tests/llm_harness/cases.py. I draw most cases either from exact FAQ questions, paraphrases, return-policy questions (the prompt includes RETURN_POLICY), and off-topic questions as suggested. Paraphrases or drawing questions from answers themselves account for the majority of questions. I tried to ask real-world questions like 'Do you have any store in Los Angeles? If yes, can I return the item to one of your stores?', 'What happens if I miss the return window? Can I still return the item?', or 'Do you cover the return shipping label?' etc.
+- I added `build_general_faq_state`, `_faq` Case and `FAQ_MATCH_CASES`: list[Case] to tests/llm_harness/cases.py. I draw most cases either from exact FAQ questions, paraphrases, return-policy questions (the prompt includes RETURN_POLICY), and off-topic questions as suggested. Paraphrases or drawing questions from answers themselves account for the majority of questions. I tried to ask real-world questions like 'Do you have any store in Los Angeles? If yes, can I return the item to one of your stores?', 'What happens if I miss the return window? Can I still return the item?', or 'Do you cover the return shipping label?' etc.
 - I added `test_general_faq_llm_match_node` with `FAQ_MATCH_CASES` to tests/test_llm_chat_nodes.py.  I ran with `LLM_MODEL=gpt-4o-mini LLM_TRIALS=5 RUN_LLM_TESTS=1 uv run pytest -m llm -s` to start.  It missed `general_faq_llm_match_node` line in the `real-LLM token usage and cost (chat nodes)` terminal output. 
 - I understands that there is pytest built-in `pytest_terminal_summary` in tests/conftest.py.  It will print `if USAGE.calls` has contents. `UsageRecorder` is the brilliant llm wrapper.  Its `ainvoke` wraps around `llm.ainvoke` , records start time, and end time of `llm.ainvoke` to calculate the latency.  It also parse the `raw` result from `llm.ainvoke` call, then retrieve input_tokens count, input cached count and output_tokens count.  Its `ainvoke` call will append to `USAGE.calls`.  It looks like one call, and one `UsageRecorder` per node.  That's what's I want.  `build_agent` in tests/llm_harness/harness.py is responsible to swap the llm in a chat node with `UsageRecorder` wrapper.  I added the following line to `build_agent` to add `general_faq_llm_match_node` line to terminal summary.
   
@@ -74,5 +74,21 @@ def test_return_refund_chat_node_hits_the_prompt_cache():
 Reworded the question to a clear complaint, now 20/20; the field re-order (flag before response) was considered not needed.  
 
 - The Phase B baseline
-  Yes, I generated `csa34_before_gpt-4.1-mini.json` and `csa34_before_gpt-4o-mini.json` with `LLM_COST_OUT`. 
+  Yes, I generated `csa34_before_gpt-4.1-mini.json` and `csa34_before_gpt-4o-mini.json` with `LLM_COST_OUT`. The summaries are as the followings:
+
+============================================================================== real-LLM token usage and cost (chat nodes) ===============================================================================
+node                       model          calls   avg in avg cached hit rate cached % avg out     $/call   $ total  p50 s  p90 s  max s
+general_faq_llm_match_node gpt-4o-mini-2024-07-18   240     1747       1622      98%      93%      59   0.000176    0.0422   1.53   1.98   2.55
+order_continue_chat_node   gpt-4o-mini-2024-07-18   400     1091          6       0%       1%      55   0.000196    0.0784   1.47   1.93   3.36
+return_refund_chat_node    gpt-4o-mini-2024-07-18   300     1797       1036      95%      58%      50   0.000222    0.0665   1.35   1.79   2.20
+usage summary written to ../data/llm_cost/csa34_before_gpt-4o-mini.json
+======================================================================= 52 passed, 290 deselected, 1 xpassed in 402.81s (0:06:42) =======================================================================
+
+============================================================================== real-LLM token usage and cost (chat nodes) ===============================================================================
+node                       model          calls   avg in avg cached hit rate cached % avg out     $/call   $ total  p50 s  p90 s  max s
+general_faq_llm_match_node gpt-4.1-mini-2025-04-14   240     1747       1523      99%      87%      56   0.000332    0.0797   1.36   1.88   3.01
+order_continue_chat_node   gpt-4.1-mini-2025-04-14   400     1091          8       1%       1%      59   0.000528    0.2112   1.54   2.25  14.72
+return_refund_chat_node    gpt-4.1-mini-2025-04-14   300     1797        492      34%      27%      63   0.000672    0.2016   1.45   1.96   6.03
+usage summary written to ../data/llm_cost/csa34_before_gpt-4.1-mini.json
+======================================================================= 52 passed, 290 deselected, 1 xfailed in 431.50s (0:07:11) =======================================================================
 
