@@ -83,8 +83,8 @@ RETURN_REFUND_SITUATION_TEXT: dict[ReturnRefundSituation, str] = {
         "set `request_human_review_return_refund` to True right away and do NOT ask for confirmation. Confirm to the customer that a human review "
         "has been initiated, and tell the customer to input the reason "
         "why he/ she thinks that the request should be approved in the 'notes to reviewer' input field, then press 'Process the request'. "
-        "(2) Else if the customer complains about or disputes the rejection but does not ask for a review: offer a human review by asking "
-        "'Would you like me to initiate a human review of your request?' and leave the flag False. "
+        "(2) Else if the customer complains about or disputes the rejection but does not EXPLICITLY request a review, ask the customer "
+        "'Would you like me to initiate a human review of your request?' and leave `request_human_review_return_refund` to False. "
         "(3) Otherwise (for example a general question): do not offer a human review."
     ),
     ReturnRefundSituation.DEFAULT: "The request is not processed yet. No human review has been requested; do not offer one.",

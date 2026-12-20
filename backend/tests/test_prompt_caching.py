@@ -13,9 +13,9 @@ import asyncio
 import pytest
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from models.customer_support_model import OrderRefundStatus, OrderStructuredOutput, ReturnRefundStructuredOutput
-from tests.llm_harness.cases import FakeRedisAdapter, FakeStructuredLLM, build_order_continue_state, build_return_refund_state
-from workflows.customer_support import CustomerSupportAgent
+from models.customer_support_model import FAQMatchResult, OrderRefundStatus, OrderStructuredOutput, ReturnRefundStructuredOutput
+from tests.llm_harness.cases import FakeRedisAdapter, FakeStructuredLLM, build_order_continue_state, build_return_refund_state, build_general_faq_state
+from workflows.customer_support import CustomerSupportAgent, GENERAL_FAQ_STATIC_PROMPT
 from workflows.order_situation import ORDER_STATIC_PROMPT, PRIOR_LOST_SHIPMENT
 from workflows.return_refund_situation import RETURN_REFUND_STATIC_PROMPT
 
@@ -34,6 +34,13 @@ def _order_messages(rr_status, **state_kwargs):
     agent.order_llm_for_inquiry_chat = llm = FakeStructuredLLM(OrderStructuredOutput(
         response="ok", escalate=False, escalation_reason=None, order_issue_resolved=False))
     asyncio.run(agent.order_continue_chat_node(build_order_continue_state(**state_kwargs)))
+    return llm.calls[0]
+
+def _general_faq_messages(**state_kwargs):
+    agent = CustomerSupportAgent(checkpointer=None, store=None, redis_adapter=None)
+    agent.general_faq_llm = llm = FakeStructuredLLM(FAQMatchResult(
+        question="What is your return policy?", answer="Must return within 35 days", confidence_score=0.9))
+    asyncio.run(agent.general_faq_llm_match_node(build_general_faq_state(**state_kwargs)))
     return llm.calls[0]
 
 
@@ -59,6 +66,16 @@ def test_order_static_prefix_is_identical_across_situations_and_orders():
     _assert_layout(b, ORDER_STATIC_PROMPT)
     assert a[1].content != b[1].content
 
+def test_general_faq_static_prefix_is_identical_across_questions():
+    a = _general_faq_messages(question="What is your return policy?")
+    b = _general_faq_messages(question="Can I cancel my order if it has been shipped?")
+    assert [type(m) for m in a] == [SystemMessage, HumanMessage]
+    assert [type(m) for m in b] == [SystemMessage, HumanMessage]
+    assert a[0].content == GENERAL_FAQ_STATIC_PROMPT
+    assert b[0].content == GENERAL_FAQ_STATIC_PROMPT
+    assert "What is your return policy?" == a[1].content
+    assert "Can I cancel my order if it has been shipped?" == b[1].content
+
 
 def test_static_prompts_carry_no_per_call_placeholders():
     for static in (ORDER_STATIC_PROMPT, RETURN_REFUND_STATIC_PROMPT):
@@ -77,9 +94,15 @@ def _token_count(text: str) -> int:
 
 def test_return_refund_static_prompt_reaches_openai_cache_minimum():
     count = _token_count(RETURN_REFUND_STATIC_PROMPT)
-    assert count >= OPENAI_CACHE_MIN_TOKENS, f"return/ refund static prompt is {count} tokens, below {OPENAI_CACHE_MIN_TOKENS}"
+    assert count >= OPENAI_CACHE_MIN_TOKENS, f"return/ refund static prompt is {count} tokens, below the minimum {OPENAI_CACHE_MIN_TOKENS} prompt cache threshold"
 
 
 def test_order_refund_facts_name_escalation_reasons_by_value():
     messages = _order_messages("pending", status="delivered", revisit=False, question="Can I return the rest?")
     assert "HELP_NEW_RETURN_REFUND_REQUEST" not in messages[1].content
+
+
+def test_general_faq_static_prompt_reaches_openai_cache_minimum():
+    count = _token_count(GENERAL_FAQ_STATIC_PROMPT)
+    assert count >= OPENAI_CACHE_MIN_TOKENS, \
+        f"general FAQ static prompt is {count} tokens, below the minimum {OPENAI_CACHE_MIN_TOKENS} prompt cache threshold"

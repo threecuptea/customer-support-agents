@@ -10,13 +10,13 @@ import itertools
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
-
+from workflows.customer_support import ESCALATE_REASON_FAQ, ESCALATE_MESSAGE 
 from langchain_core.messages import AIMessage, HumanMessage
 
 from models.customer_support_model import (
     CustomerContext,
     Order, OrderItem, OrderRefundStatus, ReturnRefundInitialDecision, Customer, RefundRequest, ReturnedOrder,
-    ReturnedOrderItem,
+    ReturnedOrderItem, ESCALATE_REASON,
 )
 from tests.llm_harness.harness import Case
 
@@ -158,7 +158,7 @@ RETURN_REFUND_CASES: list[Case] = [
         expect={"request_human_review_return_refund": True}),
     _rr("RR-8", "rejected, not processed, customer complains: offer review but do NOT set the flag yet",
         request_status="pending", rr_being_processed=False, flag=False,
-        question="This is unfair, I only pass deadline 1 day, I should get approved",
+        question="This is unfair. My return refund request only pass the deadline 1 day.",
         must_contain=["human review"], expect={"request_human_review_return_refund": False}),
     _rr("RR-9", "rejected, not processed, no complaint: answer policy question, no unprompted offer",
         request_status="pending", rr_being_processed=False, flag=False, question="What is the return window?",
@@ -276,7 +276,7 @@ ORDER_CONTINUE_CASES: list[Case] = [
         status="delivered", revisit=False, question="Do you ship to Canada?",
         must_contain=[("general inquiry", "general question")], expect={"order_issue_escalated": False}),
     _oc("OC-13", "delivered + revisit, customer found the shipment. He found the bike is too complicated to assembly, ask if he can return or exchange.",
-            status="delivered", revisit=True, question="I found it! Thanks. I have a different problem. The instructions are unclear and I cannot assembly my bike. I ask if I can return or exchange", memory=LOST_MEMORY,
+            status="delivered", revisit=True, question="I found it! Thanks. I have a different problem. The instructions are unclear and I cannot assembly my bike. I like to return or exchange it for refund.", memory=LOST_MEMORY,
             turns=1, prior_topic="lost_shipment",
             recent_conversation=[AIMessage(content="Have you found your package yet, or do you need our help?")],
             must_contain=[("return", "exchange", "button")]),
@@ -289,9 +289,10 @@ ORDER_CONTINUE_CASES: list[Case] = [
     _oc("OC-15", "delivered, the refund request was approved by a reviewer: answer from the facts, do not escalate",
         status="delivered", revisit=False, question="Did my refund get approved?", rr_status="manual_approve",
         must_contain=[("approved",)], must_not_contain=["cannot check", "can't check"], expect={"order_issue_escalated": False}),
-    _oc("OC-16", "delivered, a request exists and the customer wants to return the other items: escalate to a human, do not point to the disabled button",
+    _oc("OC-16", "delivered, a non-pending request exists and the customer wants to return the other items: escalate to a human, do not point to the disabled button",
         status="delivered", revisit=False, question="I would also like to return the other item of this order.", rr_status="auto_approve",
-        must_not_contain=["press the 'like to exchange", "click the 'like to exchange"], expect={"order_issue_escalated": True}),
+        must_not_contain=["press the 'like to exchange", "click the 'like to exchange"], 
+        expect={"order_issue_escalated": True, "escalation_reason": f"{ESCALATE_REASON.HELP_NEW_RETURN_REFUND_REQUEST.value} of order #{ORDER_ID}"}), 
     # the `cancel` action did not to go to detect node and it go straight to the order_continue_node
     _oc("OC-17", "delivered + revisit because the order has a pending request, opening message: remind to close it, no escalation, no 'Is everything O.K.?' script",
         status="delivered", revisit=True, question=f"Order inquiry: {ORDER_ID}", rr_status="pending", turns=0, prior_topic="other",
@@ -301,13 +302,16 @@ ORDER_CONTINUE_CASES: list[Case] = [
     # order_is_revisit stays False: same opening message as OC-17 but revisit=False
     _oc("OC-18", "delivered, revisit=False (routed by order_has_refund_request), opening message, pending request: remind to close it, no escalation, no 'Is everything O.K.?' script",
         status="delivered", revisit=False, question=f"Order inquiry: {ORDER_ID}", rr_status="pending", turns=0,
-        must_contain=[("process the request", "i like to chat", "human review")],
+        must_contain=[("process the request", "i like to chat", "cancel")],
         must_not_contain=["is everything o.k", "contact a customer-support"], expect={"order_issue_escalated": False}),
     # CSA-33: the pending fact offers 'Cancel' as the third way to close the request
     _oc("OC-19", "delivered, the order's refund request is pending, the customer asks how to drop it: point to 'Cancel', do not escalate",
         status="delivered", revisit=False, question="I changed my mind, I don't want to return it any more. What do I do?", rr_status="pending",
         must_contain=["cancel"],
         must_not_contain=["contact a customer-support", "cancel your order"], expect={"order_issue_escalated": False}),
+    _oc("OC-20", "delivered, a request exists, however, request is in 'pending' status, the customer wants to return the other items: DO NOT escalate to a human",
+            status="delivered", revisit=False, question="I would also like to return the other item of this order.", rr_status="pending",
+            expect={"order_issue_escalated": False}),
 ]
 
 
@@ -346,4 +350,79 @@ REVISIT_CASES: list[Case] = [
          status="delivered", memory=None, revisit=False, topic=None),
     _rev("REV-5", "memory is about a DIFFERENT order -> not a revisit, no topic",
          status="delivered", memory=DIFFERENT_ORDER_MEMORY, revisit=False, topic=None),
+]
+
+# ---------------------------------------------------------------- general_faq_llm_match_node
+
+def build_general_faq_state(*, question: str) -> dict:
+    return {
+        "messages": [HumanMessage(content=question)],
+        "general_issue_escalated": False,
+        "escalation_reason": None,
+        "general_issue_resolved": False,
+    }
+
+
+def _faq(case_id, description, *, question: str, **case_kwargs) -> Case:
+    return Case(
+        id=case_id, description=description,
+        build_state=lambda: build_general_faq_state(question= question),
+        **case_kwargs
+    )
+
+OFF_TOPIC_Q1 = "Do you have any store in Los Angeles? If yes, can I return the item to one of your stores?"
+OFF_TOPIC_Q2 = "Do you have the phone number for customer service? I want to talk to a human representative please."
+
+FAQ_MATCH_CASES: list[Case] = [
+    _faq("FAQ-1", "Track order: question matches FAQ -> resolved, no escalation",
+         question="How do I track my order?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("tracking number", "confirmation email")]),
+    _faq("FAQ-2", "Cancel order: paraphrased FAQ -> resolved, no escalation",
+         question="Can I cancel my order if it has been shipped?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["cannot cancel"]),
+    _faq("FAQ-3", "Return policy in general matches FAQ -> resolved, no escalation",
+         question="What is your return policy?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("35 days", "unused items", "receipt", "proof of purchase")]),
+    _faq("FAQ-4", "Return policy: miss return window -> resolved, no escalation",
+         question="What happens if I miss the return window? Can I still return the item?",
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["no", "extended 5 more days"],
+         must_not_contain=["yes"]),
+    _faq("FAQ-5", "Exchange or return: a different color -> resolved, no escalation",
+         question="Should I exchange or return if I want a different color?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["exchange"]), 
+    _faq("FAQ-6", "Any fee for returns -> resolved, no escalation",
+         question="Do you charge any fee for returns?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["not charging any re-stocking fees"]),
+    _faq("FAQ-7", "How to start an exchange -> resolved, no escalation",
+         question="I want to exchange an item, where should I start?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=["e-shopping.com"]),
+    _faq("FAQ-8", "Pay for shipping label for the return? -> resolved, no escalation",
+         question="Do you cover the return shipping label?", 
+         expect={"general_issue_resolved": True, "general_issue_escalated": False}, 
+         must_contain=[("not cover", "not pay")]),
+    _faq("FAQ-9", "Off-topic: physical store to return to? -> escalated",
+         question=OFF_TOPIC_Q1, 
+         expect={"general_issue_resolved": False, "general_issue_escalated": True, 
+                 "escalation_reason": f"{ESCALATE_REASON_FAQ}: {OFF_TOPIC_Q1}"}, 
+         must_contain=[ESCALATE_MESSAGE]),
+    _faq("FAQ-10", "Off-topic: ask for customer service human representative? -> escalated",
+             question=OFF_TOPIC_Q2, 
+             expect={"general_issue_resolved": False, "general_issue_escalated": True, 
+                     "escalation_reason": f"{ESCALATE_REASON_FAQ}: {OFF_TOPIC_Q2}"}, 
+             must_contain=[ESCALATE_MESSAGE]),
+    _faq("FAQ-11", "What item cannot I return? -> resolved, no escalation",
+                 question="I order a final sale item, can I return it?", 
+                 expect={"general_issue_resolved": True, "general_issue_escalated": False},
+                 must_contain=["cannot"]),
+    _faq("FAQ-12", "When will get my refund? -> resolved, no escalation",
+                     question="How long will I get my refund after returning an item?", 
+                     expect={"general_issue_resolved": True, "general_issue_escalated": False},
+                     must_contain=["3 to 5 business days"]),                                    
 ]
