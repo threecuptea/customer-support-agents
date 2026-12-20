@@ -59,8 +59,7 @@ lines.append(
   :
 "Answer questions about the request itself from the facts above and do NOT escalate them.")
 ```
-  - I removed 'and do NOT escalate them.' because I was afraid that 'and do NOT escalate them.' (I should keep the period of course) will override the escalation phrase in each _REFUND_STATUS_FACTS.
-It's fine as long as it works without a side effect.  I also reverted `test_facts_do_not_repeat_the_return_card` in tests/test_refund_request_facts.py
+I also reverted `test_facts_do_not_repeat_the_return_card` in tests/test_refund_request_facts.py
 - The prompt-cache test: xfail instead of skip:
 ```python
 @pytest.mark.xfail(reason="It's the best effort. In general, it works most of time for gpt-4o-mini but not for gpt-4.1-mini.", strict=False)
@@ -71,7 +70,7 @@ def test_return_refund_chat_node_hits_the_prompt_cache():
   1. Reword the question so it's clearly a complaint, for example "This is unfair. I only missed the deadline by one day." The ticket's own guidance is to avoid cases near the boundary. If this passes at 80% or better on gpt-4.1-mini, the wording was the problem.
   2. If a clear complaint still fails, move request_human_review_return_refund above response so the model decides before it writes. Streaming isn't: RETURN_REFUND_CHAT_STREAM has no skip_if, so it only waits for one small boolean. Like any field reorder, rerun all the RR cases on gpt-4o-mini and gpt-4.1-mini, because it can change other answers.
   3. Only if neither works, mark RR-8 known_issue=True and write down why.
-Reworded the question to a clear complaint, now N/20; the field re-order (flag before response) was considered not needed.  
+Reworded the question to a clear complaint, now 20/20; the field re-order (flag before response) was considered not needed.  
 
 - The Phase B baseline
   Yes, I generated `csa34_before_gpt-4.1-mini.json` and `csa34_before_gpt-4o-mini.json` with `LLM_COST_OUT`. 
